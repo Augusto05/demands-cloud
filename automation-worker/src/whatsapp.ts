@@ -1,0 +1,266 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import makeWASocket, {
+  DisconnectReason,
+  fetchLatestBaileysVersion,
+  useMultiFileAuthState,
+  type WASocket,
+  type WAMessage,
+} from '@whiskeysockets/baileys';
+import { Boom } from '@hapi/boom';
+import pino from 'pino';
+import QRCode from 'qrcode';
+import { DATA_DIR } from './config.js';
+import { updateAutomationConfig } from './supabase.js';
+
+const AUTH_DIR = path.join(DATA_DIR, 'auth_info_baileys');
+
+function normalizePhoneJid(jid: string | undefined | null): string {
+  if (!jid) return '';
+  // Converts "5511999999999:12@s.whatsapp.net" -> "5511999999999@s.whatsapp.net"
+  const [userPart, serverPart] = jid.split('@');
+  if (!userPart || !serverPart) return jid;
+  const cleanUser = userPart.split(':')[0];
+  return `${cleanUser}@${serverPart}`;
+}
+
+function extractMessageText(msg: WAMessage): string {
+  const m = msg.message;
+  if (!m) return '';
+  return (
+    m.conversation ||
+    m.extendedTextMessage?.text ||
+    m.ephemeralMessage?.message?.conversation ||
+    m.ephemeralMessage?.message?.extendedTextMessage?.text ||
+    ''
+  ).trim();
+}
+
+export class WhatsAppManager {
+  private sock: WASocket | null = null;
+  private isConnecting = false;
+  private manualDisconnect = false;
+  private sentBotMessageIds = new Set<string>();
+  private selfChatHandler: ((text: string) => Promise<void>) | null = null;
+
+  public onSelfChatMessage(handler: (text: string) => Promise<void>): void {
+    this.selfChatHandler = handler;
+  }
+
+  public isConnected(): boolean {
+    return Boolean(this.sock && this.sock.user);
+  }
+
+  public getSelfJid(): string | null {
+    if (!this.sock?.user?.id) return null;
+    return normalizePhoneJid(this.sock.user.id);
+  }
+
+  public async connect(): Promise<void> {
+    if (this.isConnecting || this.isConnected()) return;
+    this.isConnecting = true;
+    this.manualDisconnect = false;
+
+    try {
+      await updateAutomationConfig({
+        whatsapp_status: 'connecting',
+        whatsapp_qr_code: null,
+      });
+
+      fs.mkdirSync(AUTH_DIR, { recursive: true });
+      const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+      const { version } = await fetchLatestBaileysVersion();
+
+      const sock = makeWASocket({
+        version,
+        auth: state,
+        logger: pino({ level: 'silent' }),
+        printQRInTerminal: false,
+        browser: ['Demands Siscom HxH', 'Chrome', '1.0.0'],
+        syncFullHistory: false,
+      });
+
+      this.sock = sock;
+
+      sock.ev.on('creds.update', saveCreds);
+
+      sock.ev.on('connection.update', async (update) => {
+        const { connection, lastDisconnect, qr } = update;
+
+        if (qr) {
+          try {
+            const qrDataUrl = await QRCode.toDataURL(qr, { width: 320, margin: 2 });
+            await updateAutomationConfig({
+              whatsapp_status: 'qr_pending',
+              whatsapp_qr_code: qrDataUrl,
+            });
+            console.log('[whatsapp] QR Code gerado e sincronizado com o Demands.');
+          } catch (err) {
+            console.error('[whatsapp] Erro ao gerar QR DataURL:', err);
+          }
+        }
+
+        if (connection === 'open') {
+          this.isConnecting = false;
+          const selfJid = normalizePhoneJid(sock.user?.id);
+          const phone = selfJid.split('@')[0] || null;
+          const name = sock.user?.name || null;
+
+          console.log(`[whatsapp] Conectado como ${name || phone} (${selfJid})`);
+          await updateAutomationConfig({
+            whatsapp_status: 'connected',
+            whatsapp_qr_code: null,
+            whatsapp_phone: phone,
+            whatsapp_name: name,
+          });
+
+          await this.refreshGroups();
+        }
+
+        if (connection === 'close') {
+          this.isConnecting = false;
+          const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode;
+          const loggedOut = statusCode === DisconnectReason.loggedOut;
+
+          console.log(`[whatsapp] Conexão encerrada (statusCode=${statusCode}, loggedOut=${loggedOut})`);
+          this.sock = null;
+
+          if (loggedOut || this.manualDisconnect) {
+            if (loggedOut) {
+              fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+            }
+            await updateAutomationConfig({
+              whatsapp_status: 'disconnected',
+              whatsapp_qr_code: null,
+              whatsapp_phone: null,
+              whatsapp_name: null,
+            });
+          } else {
+            await updateAutomationConfig({
+              whatsapp_status: 'connecting',
+              whatsapp_qr_code: null,
+            });
+            setTimeout(() => {
+              this.connect().catch((e) => console.error('[whatsapp] Erro ao reconectar:', e));
+            }, 4000);
+          }
+        }
+      });
+
+      sock.ev.on('messages.upsert', async ({ messages, type }) => {
+        if (type !== 'notify') return;
+        const selfJid = normalizePhoneJid(sock.user?.id);
+        const selfLid = normalizePhoneJid((sock.user as { lid?: string } | undefined)?.lid);
+
+        for (const msg of messages) {
+          const msgId = msg.key.id;
+          if (!msgId) continue;
+
+          // Ignore messages sent by this bot itself
+          if (this.sentBotMessageIds.has(msgId)) continue;
+
+          const remoteJid = normalizePhoneJid(msg.key.remoteJid);
+          const isSelfChat =
+            remoteJid === selfJid || (Boolean(selfLid) && remoteJid === selfLid);
+
+          if (!isSelfChat) continue;
+
+          const text = extractMessageText(msg);
+          if (!text) continue;
+
+          console.log(`[whatsapp] Mensagem recebida no self-chat: "${text}"`);
+          if (this.selfChatHandler) {
+            try {
+              await this.selfChatHandler(text);
+            } catch (err) {
+              console.error('[whatsapp] Erro no handler de self-chat:', err);
+            }
+          }
+        }
+      });
+    } catch (err) {
+      this.isConnecting = false;
+      console.error('[whatsapp] Erro ao iniciar conexão:', err);
+      await updateAutomationConfig({
+        whatsapp_status: 'disconnected',
+        whatsapp_qr_code: null,
+      });
+    }
+  }
+
+  public async disconnect(clearSession = true): Promise<void> {
+    this.manualDisconnect = true;
+    try {
+      if (this.sock) {
+        if (clearSession) {
+          await this.sock.logout().catch(() => {});
+        }
+        this.sock.end(undefined);
+        this.sock = null;
+      }
+    } finally {
+      if (clearSession) {
+        fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+      }
+      await updateAutomationConfig({
+        whatsapp_status: 'disconnected',
+        whatsapp_qr_code: null,
+        whatsapp_phone: null,
+        whatsapp_name: null,
+      });
+    }
+  }
+
+  public async refreshGroups(): Promise<Array<{ jid: string; name: string; participantsCount: number }>> {
+    if (!this.sock || !this.isConnected()) return [];
+    try {
+      const groupsMap = await this.sock.groupFetchAllParticipating();
+      const groups = Object.values(groupsMap)
+        .map((g) => ({
+          jid: g.id,
+          name: g.subject || g.id,
+          participantsCount: g.participants?.length || 0,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+
+      await updateAutomationConfig({ available_groups: groups });
+      console.log(`[whatsapp] ${groups.length} grupos sincronizados com o Demands.`);
+      return groups;
+    } catch (err) {
+      console.error('[whatsapp] Erro ao listar grupos:', err);
+      return [];
+    }
+  }
+
+  private trackBotMessage(sent: WAMessage | undefined): void {
+    const id = sent?.key?.id;
+    if (!id) return;
+    this.sentBotMessageIds.add(id);
+    // Keep Set bounded
+    if (this.sentBotMessageIds.size > 200) {
+      const first = this.sentBotMessageIds.values().next().value;
+      if (first) this.sentBotMessageIds.delete(first);
+    }
+  }
+
+  public async sendSelfMessage(text: string): Promise<void> {
+    const selfJid = this.getSelfJid();
+    if (!this.sock || !selfJid) {
+      throw new Error('WhatsApp não conectado para enviar mensagem no self-chat.');
+    }
+    const sent = await this.sock.sendMessage(selfJid, { text });
+    this.trackBotMessage(sent);
+  }
+
+  public async sendImage(jid: string, pngBuffer: Buffer, caption: string): Promise<void> {
+    if (!this.sock || !this.isConnected()) {
+      throw new Error('WhatsApp não conectado para enviar imagem.');
+    }
+    const sent = await this.sock.sendMessage(jid, {
+      image: pngBuffer,
+      mimetype: 'image/png',
+      caption,
+    });
+    this.trackBotMessage(sent);
+  }
+}

@@ -1,0 +1,34 @@
+============================================================
+  GUIA RAPIDO - AUTOMACAO HORA A HORA SISCOM (DEMANDS)
+============================================================
+
+COMO INSTALAR (fazer apenas 1 vez no computador):
+
+  - Se o computador for WINDOWS:
+    De dois cliques em "Instalar-Automacao-Siscom-Windows.bat"
+
+  - Se o computador for MAC:
+    De dois cliques em "Instalar-Automacao-Siscom-Mac.command"
+    (Se o Mac avisar sobre desenvolvedor desconhecido: clique com
+    o botao direito no arquivo -> Abrir -> Abrir.)
+
+O instalador vai preparar tudo sozinho e configurar para a
+automacao ligar automaticamente toda vez que o computador iniciar,
+sem abrir nenhuma tela preta.
+
+COMO USAR NO DIA A DIA:
+1. Abra o Demands normalmente no navegador.
+2. Entre em "Dashboard Siscom" e clique no botao verde "Automacao HxH".
+3. Confira se aparece "Worker Online" em verde.
+4. Na primeira vez, clique em "Gerar QR Code WhatsApp" e escaneie
+   pelo celular (Aparelhos Conectados).
+5. Escolha o Grupo do WhatsApp de destino, clique em "Salvar" e
+   deixe o botao no topo como "Automacao ATIVA".
+6. A cada hora (09h15 ate 18h15), o robo vai te perguntar na
+   conversa com voce mesmo quantas contas a Siscom abriu.
+   Basta responder o numero (ex: 2) que ele preenche a dash
+   e manda o print pronto no grupo!
+
+COMO DESINSTALAR:
+  - Windows: dois cliques em "Desinstalar-Automacao-Siscom-Windows.bat"
+  - Mac: dois cliques em "Desinstalar-Automacao-Siscom-Mac.command"

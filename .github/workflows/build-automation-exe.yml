@@ -1,0 +1,91 @@
+name: Build Demands Siscom HxH Executables
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'automation-worker/**'
+      - '.github/workflows/build-automation-exe.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        working-directory: automation-worker
+        run: bun install
+
+      - name: Compile Windows .exe
+        working-directory: automation-worker
+        run: bun build src/index.ts --compile --outfile Demands-Siscom-HxH-Windows.exe
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-exe
+          path: automation-worker/Demands-Siscom-HxH-Windows.exe
+
+  build-mac:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        working-directory: automation-worker
+        run: bun install
+
+      - name: Compile macOS binary
+        working-directory: automation-worker
+        run: |
+          bun build src/index.ts --compile --outfile Demands-Siscom-HxH-Mac
+          chmod +x Demands-Siscom-HxH-Mac
+          zip -j Demands-Siscom-HxH-Mac.zip Demands-Siscom-HxH-Mac
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-zip
+          path: automation-worker/Demands-Siscom-HxH-Mac.zip
+
+  publish-release:
+    needs: [build-windows, build-mac]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish to GitHub Release (automation-latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: automation-latest
+          name: Demands Automação HxH (Siscom) — Instaladores
+          body: |
+            Executáveis autônomos (sem necessidade de terminal, Node.js ou arquivo `.env`) para a automação Hora a Hora da Siscom no Demands.
+
+            - **Windows**: Baixe e execute `Demands-Siscom-HxH-Windows.exe`
+            - **Mac**: Baixe, extraia `Demands-Siscom-HxH-Mac.zip` e abra `Demands-Siscom-HxH-Mac`
+          files: |
+            release-assets/Demands-Siscom-HxH-Windows.exe
+            release-assets/Demands-Siscom-HxH-Mac.zip
+          make_latest: true

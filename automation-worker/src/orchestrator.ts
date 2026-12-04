@@ -1,0 +1,304 @@
+import { formatBrDate, formatHourLabel, getNowInTimezone } from './config.js';
+import { generateHourlyCardPng } from './imageGenerator.js';
+import { fetchLemitvoxAbandoned } from './scrapers/lemitvoxScraper.js';
+import { fetchSinergytechTransfers } from './scrapers/sinergytechScraper.js';
+import {
+  getAutomationConfig,
+  getPendingAwaitingRun,
+  getRunByDateAndHour,
+  syncHourlyToSiscomDashboard,
+  upsertAutomationRun,
+} from './supabase.js';
+import type { WhatsAppManager } from './whatsapp.js';
+
+async function withRetry<T>(label: string, fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastError = err;
+      console.warn(`[orchestrator] ${label} falhou (tentativa ${attempt}/${maxAttempts}):`, err);
+      if (attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, 15000));
+      }
+    }
+  }
+  throw lastError;
+}
+
+/**
+ * Extracts a non-negative integer from a human WhatsApp reply like "2", "0", "2 contas", "nenhuma".
+ */
+export function parseAccountsReply(raw: string): number | null {
+  const text = raw.trim().toLowerCase();
+  if (/^(nenhuma|zero|nada|nao|não|sem contas?)$/.test(text)) {
+    return 0;
+  }
+  const match = text.match(/^\s*(\d{1,4})\b/);
+  if (match) {
+    return Number(match[1]);
+  }
+  const anyNum = text.match(/\b(\d{1,4})\s*(conta|contas)?\b/);
+  if (anyNum && text.length <= 35) {
+    return Number(anyNum[1]);
+  }
+  return null;
+}
+
+export class SiscomHxHOrchestrator {
+  private isCollecting = false;
+
+  constructor(private readonly wa: WhatsAppManager) {}
+
+  /**
+   * Executes scraping for `targetHour` (e.g., 8 for 08h-09h, ..., 17 for 17h-18h),
+   * persists to `siscom_automation_runs`, and asks the user for opened accounts in self-chat.
+   */
+  public async runHourlyCollection(
+    targetHour: number,
+    options: { dryRun?: boolean; force?: boolean; isEndOfDayCheck?: boolean } = {}
+  ): Promise<void> {
+    if (this.isCollecting) {
+      console.log('[orchestrator] Coleta já em andamento, ignorando disparo simultâneo.');
+      return;
+    }
+
+    const { dateStr } = getNowInTimezone();
+
+    // Idempotency check (unless forced manually)
+    if (!options.force) {
+      const existing = await getRunByDateAndHour(dateStr, targetHour);
+      if (existing && (existing.status === 'sent' || existing.status === 'awaiting_accounts' || existing.status === 'skipped_zero')) {
+        console.log(`[orchestrator] Hora ${targetHour}h de ${dateStr} já processada (status=${existing.status}).`);
+        return;
+      }
+    }
+
+    if (!this.wa.isConnected()) {
+      console.warn('[orchestrator] WhatsApp desconectado. Impossível iniciar fluxo HxH.');
+      await upsertAutomationRun({
+        record_date: dateStr,
+        hour_index: targetHour,
+        status: 'error',
+        is_dry_run: Boolean(options.dryRun),
+        error_message: 'WhatsApp desconectado no momento do disparo.',
+      });
+      return;
+    }
+
+    this.isCollecting = true;
+    try {
+      console.log(`[orchestrator] Iniciando coleta HxH para ${dateStr} (${targetHour}h)...`);
+      await upsertAutomationRun({
+        record_date: dateStr,
+        hour_index: targetHour,
+        hour_label: formatHourLabel(targetHour),
+        status: 'scraping',
+        is_dry_run: Boolean(options.dryRun),
+        error_message: null,
+      });
+
+      const config = await getAutomationConfig();
+      const [sinergy, lemitvox] = await Promise.all([
+        withRetry(
+          'Sinergytech',
+          () =>
+            fetchSinergytechTransfers({
+              url: config.sinergytech_url || undefined,
+              user: config.sinergytech_user || undefined,
+              pass: config.sinergytech_pass || undefined,
+              office: config.sinergytech_office || undefined,
+            }),
+          3
+        ),
+        withRetry(
+          'Lemitvox',
+          () =>
+            fetchLemitvoxAbandoned({
+              url: config.lemitvox_url || undefined,
+              user: config.lemitvox_user || undefined,
+              pass: config.lemitvox_pass || undefined,
+              campaign: config.lemitvox_campaign || undefined,
+            }),
+          3
+        ),
+      ]);
+
+      // For 8h (first business hour), include any pre-8h transfers (e.g. 7h) if present
+      let transferencias = sinergy.byHour[targetHour] ?? 0;
+      if (targetHour === 8 && (sinergy.byHour[7] ?? 0) > 0) {
+        transferencias += sinergy.byHour[7];
+      }
+      const abandonos = lemitvox.byHour[targetHour] ?? 0;
+
+      console.log(
+        `[orchestrator] Coletado ${targetHour}h -> Transferências=${transferencias}, Abandonadas=${abandonos}`
+      );
+
+      // End-of-day cutoff rule: at 18:15 checking 17h, if zero transfers, skip silently
+      if (options.isEndOfDayCheck && transferencias === 0) {
+        console.log(`[orchestrator] Zero transferências às ${targetHour}h no fechamento do expediente. Encerrando.`);
+        await upsertAutomationRun({
+          record_date: dateStr,
+          hour_index: targetHour,
+          status: 'skipped_zero',
+          transferencias: 0,
+          abandonos,
+          is_dry_run: Boolean(options.dryRun),
+        });
+        return;
+      }
+
+      // Persist awaiting_accounts state BEFORE sending prompt
+      await upsertAutomationRun({
+        record_date: dateStr,
+        hour_index: targetHour,
+        status: 'awaiting_accounts',
+        transferencias,
+        abandonos,
+        contas_abertas: null,
+        is_dry_run: Boolean(options.dryRun),
+        prompted_at: new Date().toISOString(),
+        reminded_at: null,
+        error_message: null,
+      });
+
+      const dryTag = options.dryRun ? '[TESTE] ' : '';
+      const promptMsg =
+        `${dryTag}Quantas contas a siscom abriu na última hora (${targetHour}h)? ` +
+        `Me informe para eu enviar o hora a hora.\n` +
+        `_(Coletado: ${transferencias} transf. | ${abandonos} aband.)_`;
+
+      await this.wa.sendSelfMessage(promptMsg);
+      console.log(`[orchestrator] Pergunta enviada no self-chat para ${targetHour}h.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`[orchestrator] Erro na coleta das ${targetHour}h:`, msg);
+      await upsertAutomationRun({
+        record_date: dateStr,
+        hour_index: targetHour,
+        status: 'error',
+        is_dry_run: Boolean(options.dryRun),
+        error_message: msg,
+      });
+      if (this.wa.isConnected()) {
+        await this.wa
+          .sendSelfMessage(`⚠️ Erro ao coletar dados HxH Siscom (${targetHour}h): ${msg}`)
+          .catch(() => {});
+      }
+    } finally {
+      this.isCollecting = false;
+    }
+  }
+
+  /**
+   * Handles incoming messages in the user's self-chat when a run is awaiting accounts count.
+   */
+  public async handleSelfChatReply(text: string): Promise<void> {
+    const { dateStr } = getNowInTimezone();
+    const pending = await getPendingAwaitingRun(dateStr);
+    if (!pending) return;
+
+    const contasAbertas = parseAccountsReply(text);
+    if (contasAbertas === null) {
+      await this.wa.sendSelfMessage(
+        `Não identifiquei o número de contas abertas para as ${pending.hour_index}h. ` +
+          `Por favor, responda apenas com o número (ex: 0, 1, 2).`
+      );
+      return;
+    }
+
+    const config = await getAutomationConfig();
+    if (!pending.is_dry_run && !config.target_group_jid) {
+      await this.wa.sendSelfMessage(
+        `⚠️ Nenhum grupo de destino está selecionado no Demands (Automação HxH). Selecione o grupo e responda o número novamente.`
+      );
+      return;
+    }
+
+    try {
+      await upsertAutomationRun({
+        record_date: pending.record_date,
+        hour_index: pending.hour_index,
+        status: 'sending',
+        contas_abertas: contasAbertas,
+        answered_at: new Date().toISOString(),
+      });
+
+      // 1. Sync into Demands Siscom Dashboard (both app_cloud_collections & siscom_daily_records)
+      const updatedHourlyData = await syncHourlyToSiscomDashboard({
+        userKey: config.user_key,
+        recordDate: pending.record_date,
+        hourIndex: pending.hour_index,
+        transferencias: pending.transferencias,
+        abandonos: pending.abandonos,
+        contasAbertas,
+      });
+
+      // 2. Render crisp mobile PNG card matching Demands
+      const pngBuffer = generateHourlyCardPng(updatedHourlyData);
+      const caption = `SISCOM - ${pending.hour_index}h (${formatBrDate(pending.record_date)})`;
+
+      // 3. Send PNG to target group (or self-chat if dry-run)
+      if (pending.is_dry_run) {
+        const selfJid = this.wa.getSelfJid();
+        if (!selfJid) throw new Error('Self JID indisponível.');
+        await this.wa.sendImage(selfJid, pngBuffer, `[TESTE] ${caption}`);
+      } else {
+        await this.wa.sendImage(config.target_group_jid!, pngBuffer, caption);
+      }
+
+      // 4. Confirm in self-chat
+      const dryPrefix = pending.is_dry_run ? '[TESTE] ' : '';
+      await this.wa.sendSelfMessage(`${dryPrefix}Hora a hora Siscom enviado (${pending.hour_index}h)`);
+
+      await upsertAutomationRun({
+        record_date: pending.record_date,
+        hour_index: pending.hour_index,
+        status: 'sent',
+        contas_abertas: contasAbertas,
+        sent_at: new Date().toISOString(),
+        error_message: null,
+      });
+
+      console.log(`[orchestrator] HxH ${pending.hour_index}h enviado com sucesso!`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error('[orchestrator] Erro ao finalizar envio HxH:', msg);
+      await upsertAutomationRun({
+        record_date: pending.record_date,
+        hour_index: pending.hour_index,
+        status: 'error',
+        error_message: msg,
+      });
+      await this.wa
+        .sendSelfMessage(`⚠️ Erro ao enviar HxH Siscom (${pending.hour_index}h): ${msg}`)
+        .catch(() => {});
+    }
+  }
+
+  /**
+   * Sends a gentle reminder in self-chat if an awaiting run has not been answered after reminder_minutes.
+   */
+  public async checkPendingReminder(): Promise<void> {
+    if (!this.wa.isConnected()) return;
+    const config = await getAutomationConfig();
+    const { dateStr } = getNowInTimezone();
+    const pending = await getPendingAwaitingRun(dateStr);
+    if (!pending || !pending.prompted_at || pending.reminded_at) return;
+
+    const elapsedMinutes = (Date.now() - new Date(pending.prompted_at).getTime()) / 60000;
+    const threshold = Math.max(5, config.reminder_minutes || 15);
+    if (elapsedMinutes >= threshold) {
+      await upsertAutomationRun({
+        record_date: pending.record_date,
+        hour_index: pending.hour_index,
+        reminded_at: new Date().toISOString(),
+      });
+      await this.wa.sendSelfMessage(
+        `⏰ Lembrete: ainda aguardando o número de contas abertas da Siscom (${pending.hour_index}h) para enviar o hora a hora.`
+      );
+    }
+  }
+}

@@ -4,6 +4,11 @@ node_modules/
 # Environment / Secrets
 .env
 .env*.local
+automation-worker/.env
+automation-worker/auth_info_baileys/
+automation-worker/debug/
+automation-worker/logs/
+automation-worker/instaladores/_run-worker-windows.cmd
 
 # Build / Output
 dist/

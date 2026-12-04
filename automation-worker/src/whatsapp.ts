@@ -4,6 +4,7 @@ import makeWASocket, {
   DisconnectReason,
   fetchLatestBaileysVersion,
   useMultiFileAuthState,
+  type proto,
   type WASocket,
   type WAMessage,
 } from '@whiskeysockets/baileys';
@@ -41,6 +42,7 @@ export class WhatsAppManager {
   private isConnecting = false;
   private manualDisconnect = false;
   private sentBotMessageIds = new Set<string>();
+  private sentMessagesStore = new Map<string, proto.IMessage>();
   private controlMessageHandler: ((text: string, fromJid: string) => Promise<void>) | null = null;
   private allowedControlJids = new Set<string>();
   private phoneToJidCache = new Map<string, string>();
@@ -126,6 +128,10 @@ export class WhatsAppManager {
         printQRInTerminal: false,
         browser: ['Demands Siscom HxH', 'Chrome', '1.0.0'],
         syncFullHistory: false,
+        getMessage: async (key) => {
+          if (!key.id) return undefined;
+          return this.sentMessagesStore.get(key.id);
+        },
       });
 
       this.sock = sock;
@@ -291,6 +297,13 @@ export class WhatsAppManager {
     const id = sent?.key?.id;
     if (!id) return;
     this.sentBotMessageIds.add(id);
+    if (sent?.message) {
+      this.sentMessagesStore.set(id, sent.message);
+      if (this.sentMessagesStore.size > 100) {
+        const firstKey = this.sentMessagesStore.keys().next().value;
+        if (firstKey) this.sentMessagesStore.delete(firstKey);
+      }
+    }
     // Keep Set bounded
     if (this.sentBotMessageIds.size > 200) {
       const first = this.sentBotMessageIds.values().next().value;

@@ -10,7 +10,7 @@ const sample = [
   { hourIndex: 12, hourLabel: '12h - 13h', transferencias: 39, contasAbertas: 1, abandonos: 5 },
 ];
 
-const img = generateHourlyCardPng(sample);
+const img = await generateHourlyCardPng(sample);
 const outDir = path.resolve(process.cwd(), 'debug');
 fs.mkdirSync(outDir, { recursive: true });
 const outPath = path.join(outDir, 'sample-hourly-card.png');

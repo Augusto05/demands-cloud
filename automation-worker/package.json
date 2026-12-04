@@ -6,21 +6,24 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
-    "build": "tsc",
+    "embed:assets": "tsx src/scripts/embedAssets.ts",
+    "build": "tsx src/scripts/embedAssets.ts && tsc",
     "test:scrapers": "tsx src/scripts/testScrapers.ts",
     "test:image": "tsx src/scripts/testImage.ts"
   },
   "dependencies": {
     "@hapi/boom": "^10.0.1",
-    "@napi-rs/canvas": "^0.1.78",
+    "@resvg/resvg-wasm": "^2.6.2",
     "@supabase/supabase-js": "^2.111.0",
     "@whiskeysockets/baileys": "^6.7.16",
     "dotenv": "^16.4.7",
+    "jpeg-js": "^0.4.4",
     "node-cron": "^3.0.3",
     "pino": "^9.6.0",
     "qrcode": "^1.5.4"
   },
   "devDependencies": {
+    "@types/jpeg-js": "^0.3.0",
     "@types/node": "^22.10.2",
     "@types/node-cron": "^3.0.11",
     "@types/qrcode": "^1.5.5",

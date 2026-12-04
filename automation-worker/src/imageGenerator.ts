@@ -1,5 +1,23 @@
-import { createCanvas } from '@napi-rs/canvas';
+import { initWasm, Resvg } from '@resvg/resvg-wasm';
+import jpeg from 'jpeg-js';
+import { INTER_FONT_BASE64, RESVG_WASM_BASE64 } from './generatedAssets.js';
 import type { SiscomHourlyItem } from './supabase.js';
+
+let wasmReadyPromise: Promise<void> | null = null;
+let fontBytes: Uint8Array | null = null;
+
+async function ensureWasmInitialized(): Promise<Uint8Array> {
+  if (!wasmReadyPromise) {
+    const wasmBytes = Uint8Array.from(Buffer.from(RESVG_WASM_BASE64, 'base64'));
+    wasmReadyPromise = initWasm(wasmBytes);
+  }
+  await wasmReadyPromise;
+
+  if (!fontBytes) {
+    fontBytes = Uint8Array.from(Buffer.from(INTER_FONT_BASE64, 'base64'));
+  }
+  return fontBytes;
+}
 
 function getHourlyTransf(item: SiscomHourlyItem): number {
   return item.transferencias ?? item.leadsIndicados ?? 0;
@@ -11,6 +29,10 @@ function formatHourDisplay(hourLabel: string, hourIndex: number): string {
   return `${hourIndex}h`;
 }
 
+function escapeXml(str: string): string {
+  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 export interface GeneratedHourlyImage {
   buffer: Buffer;
   width: number;
@@ -19,12 +41,15 @@ export interface GeneratedHourlyImage {
 }
 
 /**
- * Generates a crisp 2x Retina PNG of ONLY the mobile "OPERAÇÃO HORA A HORA" card,
- * matching SiscomDashboardView.tsx pixel-for-pixel, along with exact dimensions and
- * a base64 JPEG thumbnail so WhatsApp renders the full landscape bubble without cropping.
+ * Generates a crisp 2x Retina PNG of ONLY the mobile "OPERAÇÃO HORA A HORA" card
+ * using 100% portable WebAssembly (@resvg/resvg-wasm) + embedded Inter font.
+ * Zero native .node addons — works identically inside standalone Windows .exe and macOS binaries.
  */
-export function generateHourlyCardPng(hourlyData: SiscomHourlyItem[]): GeneratedHourlyImage {
-  // Filter rows that have any activity (or keep all up to the latest populated hour)
+export async function generateHourlyCardPng(
+  hourlyData: SiscomHourlyItem[]
+): Promise<GeneratedHourlyImage> {
+  const interFont = await ensureWasmInitialized();
+
   const rows = hourlyData.filter(
     (it) => getHourlyTransf(it) > 0 || it.contasAbertas > 0 || (it.abandonos || 0) > 0
   );
@@ -36,7 +61,6 @@ export function generateHourlyCardPng(hourlyData: SiscomHourlyItem[]): Generated
   const avgConversao = totalTransferencias > 0 ? (totalContas / totalTransferencias) * 100 : 0;
   const avgAbandonos = totalTransferencias > 0 ? (totalAbandonos / totalTransferencias) * 100 : 0;
 
-  const scale = 2;
   const outerPad = 12;
   const innerW = 516;
   const width = innerW + outerPad * 2;
@@ -49,50 +73,8 @@ export function generateHourlyCardPng(hourlyData: SiscomHourlyItem[]): Generated
   const boxH = titleH + headerH + displayRows.length * rowH + totaisH + bottomPad;
   const height = boxH + outerPad * 2;
 
-  const canvas = createCanvas(width * scale, height * scale);
-  const ctx = canvas.getContext('2d');
-  ctx.scale(scale, scale);
-
-  const roundRect = (x: number, y: number, w: number, h: number, r: number) => {
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.arcTo(x + w, y, x + w, y + h, r);
-    ctx.arcTo(x + w, y + h, x, y + h, r);
-    ctx.arcTo(x, y + h, x, y, r);
-    ctx.arcTo(x, y, x + w, y, r);
-    ctx.closePath();
-  };
-
-  // Outer background
-  ctx.fillStyle = '#080808';
-  ctx.fillRect(0, 0, width, height);
-
-  // Inner card container
   const boxX = outerPad;
   const boxY = outerPad;
-  roundRect(boxX, boxY, innerW, boxH, 14);
-  ctx.fillStyle = '#101010';
-  ctx.fill();
-  ctx.strokeStyle = '#222222';
-  ctx.lineWidth = 1;
-  ctx.stroke();
-
-  // Title: OPERAÇÃO HORA A HORA
-  ctx.fillStyle = '#E5E5E5';
-  ctx.font = '800 12px -apple-system, BlinkMacSystemFont, Inter, Arial, sans-serif';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'alphabetic';
-  ctx.fillText('OPERAÇÃO HORA A HORA', boxX + 18, boxY + 25);
-
-  // Divider under title
-  ctx.strokeStyle = '#1E1E1E';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(boxX + 18, boxY + titleH);
-  ctx.lineTo(boxX + innerW - 18, boxY + titleH);
-  ctx.stroke();
-
-  // 6 Columns coordinates (identical to mobile canvas in SiscomDashboardView.tsx)
   const col1X = boxX + 18;
   const col2Center = boxX + 108;
   const col3Center = boxX + 200;
@@ -102,148 +84,169 @@ export function generateHourlyCardPng(hourlyData: SiscomHourlyItem[]): Generated
   const rightEdge = boxX + innerW - 18;
 
   const headerTop = boxY + titleH;
-  const headerMid = headerTop + headerH / 2;
+  const headerMid = headerTop + headerH / 2 + 3.5;
 
-  ctx.textBaseline = 'middle';
-  ctx.font = '700 10px -apple-system, BlinkMacSystemFont, Inter, Arial, sans-serif';
-  ctx.fillStyle = '#737373';
-  ctx.textAlign = 'left';
-  ctx.fillText('HORÁRIO', col1X, headerMid);
-  ctx.textAlign = 'center';
-  ctx.fillText('TRANSF.', col2Center, headerMid);
-  ctx.fillText('CONTAS', col3Center, headerMid);
-  ctx.fillText('% CONV.', col4Center, headerMid);
-  ctx.fillText('ABAND.', col5Center, headerMid);
-  ctx.fillText('% ABAND.', col6Center, headerMid);
+  const parts: string[] = [];
+  parts.push(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`
+  );
+  // Outer background
+  parts.push(`<rect x="0" y="0" width="${width}" height="${height}" fill="#080808"/>`);
+  // Inner card container
+  parts.push(
+    `<rect x="${boxX}" y="${boxY}" width="${innerW}" height="${boxH}" rx="14" ry="14" fill="#101010" stroke="#222222" stroke-width="1"/>`
+  );
+  // Card title
+  parts.push(
+    `<text x="${boxX + 18}" y="${boxY + 25}" fill="#E5E5E5" font-family="Inter" font-size="12" font-weight="800">OPERAÇÃO HORA A HORA</text>`
+  );
+  // Divider under title
+  parts.push(
+    `<line x1="${boxX + 18}" y1="${boxY + titleH}" x2="${rightEdge}" y2="${boxY + titleH}" stroke="#1E1E1E" stroke-width="1"/>`
+  );
+
+  // Column headers
+  parts.push(
+    `<g font-family="Inter" font-size="10" font-weight="700" fill="#737373">` +
+      `<text x="${col1X}" y="${headerMid}" text-anchor="start">HORÁRIO</text>` +
+      `<text x="${col2Center}" y="${headerMid}" text-anchor="middle">TRANSF.</text>` +
+      `<text x="${col3Center}" y="${headerMid}" text-anchor="middle">CONTAS</text>` +
+      `<text x="${col4Center}" y="${headerMid}" text-anchor="middle">% CONV.</text>` +
+      `<text x="${col5Center}" y="${headerMid}" text-anchor="middle">ABAND.</text>` +
+      `<text x="${col6Center}" y="${headerMid}" text-anchor="middle">% ABAND.</text>` +
+      `</g>`
+  );
 
   let curRowTop = headerTop + headerH;
-  ctx.strokeStyle = '#282828';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(col1X, curRowTop);
-  ctx.lineTo(rightEdge, curRowTop);
-  ctx.stroke();
+  parts.push(
+    `<line x1="${col1X}" y1="${curRowTop}" x2="${rightEdge}" y2="${curRowTop}" stroke="#282828" stroke-width="1"/>`
+  );
 
   for (const item of displayRows) {
-    const rowMid = curRowTop + rowH / 2;
+    const rowMidY = curRowTop + rowH / 2;
+    const textY = rowMidY + 4.5;
     const transf = getHourlyTransf(item);
+    const hourStr = escapeXml(formatHourDisplay(item.hourLabel, item.hourIndex));
+    const transfStr = escapeXml(transf.toLocaleString('pt-BR'));
+    const contasStr = escapeXml(item.contasAbertas.toLocaleString('pt-BR'));
+    const contasColor = item.contasAbertas > 0 ? '#26D09B' : '#737373';
 
-    // Hour label
-    ctx.font = '700 13px -apple-system, BlinkMacSystemFont, Inter, Arial, sans-serif';
-    ctx.fillStyle = '#E5E5E5';
-    ctx.textAlign = 'left';
-    ctx.fillText(formatHourDisplay(item.hourLabel, item.hourIndex), col1X, rowMid);
-
-    // Transf
-    ctx.fillStyle = '#FFFFFF';
-    ctx.textAlign = 'center';
-    ctx.fillText(transf.toLocaleString('pt-BR'), col2Center, rowMid);
-
-    // Contas
-    ctx.font = '800 13px -apple-system, BlinkMacSystemFont, Inter, Arial, sans-serif';
-    ctx.fillStyle = item.contasAbertas > 0 ? '#26D09B' : '#737373';
-    ctx.textAlign = 'center';
-    ctx.fillText(item.contasAbertas.toLocaleString('pt-BR'), col3Center, rowMid);
-
-    // % Conv pill
     const conv = transf > 0 ? (item.contasAbertas / transf) * 100 : 0;
     const convText = `${conv.toFixed(1).replace('.', ',')}%`;
-    ctx.font = '800 12px -apple-system, BlinkMacSystemFont, Inter, Arial, sans-serif';
-    const tw = ctx.measureText(convText).width;
-    const pillW = tw + 12;
-    const pillH = 20;
-    if (conv >= (avgConversao || 10) && conv > 0) {
-      roundRect(col4Center - pillW / 2, rowMid - pillH / 2, pillW, pillH, 5);
-      ctx.fillStyle = 'rgba(38, 208, 155, 0.15)';
-      ctx.fill();
-      ctx.fillStyle = '#26D09B';
-    } else {
-      ctx.fillStyle = conv > 0 ? '#E2E8F0' : '#737373';
-    }
-    ctx.textAlign = 'center';
-    ctx.fillText(convText, col4Center, rowMid);
+    const convHighlight = conv >= (avgConversao || 10) && conv > 0;
+    const convColor = convHighlight ? '#26D09B' : conv > 0 ? '#E2E8F0' : '#737373';
+    const convPillW = Math.max(46, convText.length * 8 + 14);
 
-    // Abandonos
     const abCount = item.abandonos || 0;
-    ctx.font = '800 13px -apple-system, BlinkMacSystemFont, Inter, Arial, sans-serif';
-    ctx.fillStyle = abCount > 0 ? '#FB7185' : '#737373';
-    ctx.textAlign = 'center';
-    ctx.fillText(abCount.toLocaleString('pt-BR'), col5Center, rowMid);
+    const abStr = escapeXml(abCount.toLocaleString('pt-BR'));
+    const abColor = abCount > 0 ? '#FB7185' : '#737373';
 
-    // % Aband pill
     const aband = transf > 0 ? (abCount / transf) * 100 : 0;
     const abandText = `${aband.toFixed(1).replace('.', ',')}%`;
-    ctx.font = '800 12px -apple-system, BlinkMacSystemFont, Inter, Arial, sans-serif';
-    const atw = ctx.measureText(abandText).width;
-    const apillW = atw + 12;
-    const apillH = 20;
-    if (aband > 0) {
-      roundRect(col6Center - apillW / 2, rowMid - apillH / 2, apillW, apillH, 5);
-      ctx.fillStyle = 'rgba(244, 63, 94, 0.15)';
-      ctx.fill();
-      ctx.fillStyle = '#FB7185';
-    } else {
-      ctx.fillStyle = '#737373';
+    const abandColor = aband > 0 ? '#FB7185' : '#737373';
+    const abandPillW = Math.max(46, abandText.length * 8 + 14);
+
+    parts.push(
+      `<text x="${col1X}" y="${textY}" fill="#E5E5E5" font-family="Inter" font-size="13" font-weight="700" text-anchor="start">${hourStr}</text>`
+    );
+    parts.push(
+      `<text x="${col2Center}" y="${textY}" fill="#FFFFFF" font-family="Inter" font-size="13" font-weight="700" text-anchor="middle">${transfStr}</text>`
+    );
+    parts.push(
+      `<text x="${col3Center}" y="${textY}" fill="${contasColor}" font-family="Inter" font-size="13" font-weight="800" text-anchor="middle">${contasStr}</text>`
+    );
+
+    if (convHighlight) {
+      parts.push(
+        `<rect x="${col4Center - convPillW / 2}" y="${rowMidY - 10}" width="${convPillW}" height="20" rx="5" ry="5" fill="#26D09B" fill-opacity="0.15"/>`
+      );
     }
-    ctx.textAlign = 'center';
-    ctx.fillText(abandText, col6Center, rowMid);
+    parts.push(
+      `<text x="${col4Center}" y="${rowMidY + 4}" fill="${convColor}" font-family="Inter" font-size="12" font-weight="800" text-anchor="middle">${escapeXml(convText)}</text>`
+    );
+
+    parts.push(
+      `<text x="${col5Center}" y="${textY}" fill="${abColor}" font-family="Inter" font-size="13" font-weight="800" text-anchor="middle">${abStr}</text>`
+    );
+
+    if (aband > 0) {
+      parts.push(
+        `<rect x="${col6Center - abandPillW / 2}" y="${rowMidY - 10}" width="${abandPillW}" height="20" rx="5" ry="5" fill="#F43F5E" fill-opacity="0.15"/>`
+      );
+    }
+    parts.push(
+      `<text x="${col6Center}" y="${rowMidY + 4}" fill="${abandColor}" font-family="Inter" font-size="12" font-weight="800" text-anchor="middle">${escapeXml(abandText)}</text>`
+    );
 
     curRowTop += rowH;
-    ctx.strokeStyle = '#242424';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(col1X, curRowTop);
-    ctx.lineTo(rightEdge, curRowTop);
-    ctx.stroke();
+    parts.push(
+      `<line x1="${col1X}" y1="${curRowTop}" x2="${rightEdge}" y2="${curRowTop}" stroke="#242424" stroke-width="1"/>`
+    );
   }
 
   // Totals row
-  const totaisMid = curRowTop + totaisH / 2;
-  ctx.strokeStyle = '#2A2A2A';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(col1X, curRowTop);
-  ctx.lineTo(rightEdge, curRowTop);
-  ctx.stroke();
+  const totaisY = curRowTop + totaisH / 2 + 4.5;
+  parts.push(
+    `<line x1="${col1X}" y1="${curRowTop}" x2="${rightEdge}" y2="${curRowTop}" stroke="#2A2A2A" stroke-width="1.5"/>`
+  );
+  parts.push(
+    `<text x="${col1X}" y="${totaisY - 0.5}" fill="#A3A3A3" font-family="Inter" font-size="11" font-weight="800" text-anchor="start">TOTAIS</text>`
+  );
+  parts.push(
+    `<text x="${col2Center}" y="${totaisY}" fill="#FFFFFF" font-family="Inter" font-size="13" font-weight="800" text-anchor="middle">${escapeXml(totalTransferencias.toLocaleString('pt-BR'))}</text>`
+  );
+  parts.push(
+    `<text x="${col3Center}" y="${totaisY}" fill="#26D09B" font-family="Inter" font-size="13" font-weight="800" text-anchor="middle">${escapeXml(totalContas.toLocaleString('pt-BR'))}</text>`
+  );
+  parts.push(
+    `<text x="${col4Center}" y="${totaisY}" fill="#FFFFFF" font-family="Inter" font-size="13" font-weight="800" text-anchor="middle">${escapeXml(`${avgConversao.toFixed(1).replace('.', ',')}%`)}</text>`
+  );
+  parts.push(
+    `<text x="${col5Center}" y="${totaisY}" fill="#FB7185" font-family="Inter" font-size="13" font-weight="800" text-anchor="middle">${escapeXml(totalAbandonos.toLocaleString('pt-BR'))}</text>`
+  );
+  parts.push(
+    `<text x="${col6Center}" y="${totaisY}" fill="#FFFFFF" font-family="Inter" font-size="13" font-weight="800" text-anchor="middle">${escapeXml(`${avgAbandonos.toFixed(1).replace('.', ',')}%`)}</text>`
+  );
+  parts.push(`</svg>`);
 
-  ctx.font = '800 11px -apple-system, BlinkMacSystemFont, Inter, Arial, sans-serif';
-  ctx.fillStyle = '#A3A3A3';
-  ctx.textAlign = 'left';
-  ctx.fillText('TOTAIS', col1X, totaisMid);
+  const svg = parts.join('');
+  const resvg = new Resvg(svg, {
+    fitTo: { mode: 'zoom', value: 2 },
+    font: {
+      fontBuffers: [interFont],
+      defaultFontFamily: 'Inter',
+      loadSystemFonts: false,
+    },
+  });
 
-  ctx.font = '800 13px -apple-system, BlinkMacSystemFont, Inter, Arial, sans-serif';
-  ctx.fillStyle = '#FFFFFF';
-  ctx.textAlign = 'center';
-  ctx.fillText(totalTransferencias.toLocaleString('pt-BR'), col2Center, totaisMid);
+  const rendered = resvg.render();
+  const pngBuffer = Buffer.from(rendered.asPng());
+  const pixelWidth = rendered.width;
+  const pixelHeight = rendered.height;
 
-  ctx.fillStyle = '#26D09B';
-  ctx.fillText(totalContas.toLocaleString('pt-BR'), col3Center, totaisMid);
-
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fillText(`${avgConversao.toFixed(1).replace('.', ',')}%`, col4Center, totaisMid);
-
-  ctx.fillStyle = '#FB7185';
-  ctx.fillText(totalAbandonos.toLocaleString('pt-BR'), col5Center, totaisMid);
-
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fillText(`${avgAbandonos.toFixed(1).replace('.', ',')}%`, col6Center, totaisMid);
-
-  const pixelWidth = width * scale;
-  const pixelHeight = height * scale;
-  const buffer = canvas.toBuffer('image/png');
-
-  // Generate lightweight proportional JPEG thumbnail (240px wide) for WhatsApp preview
-  const thumbW = 240;
-  const thumbH = Math.max(40, Math.round((pixelHeight / pixelWidth) * thumbW));
-  const thumbCanvas = createCanvas(thumbW, thumbH);
-  const tctx = thumbCanvas.getContext('2d');
-  tctx.drawImage(canvas, 0, 0, thumbW, thumbH);
-  const jpegThumbnail = thumbCanvas.toBuffer('image/jpeg', 65).toString('base64');
+  // Generate lightweight proportional JPEG thumbnail (240px wide) in pure JS
+  const thumbResvg = new Resvg(svg, {
+    fitTo: { mode: 'width', value: 240 },
+    font: {
+      fontBuffers: [interFont],
+      defaultFontFamily: 'Inter',
+      loadSystemFonts: false,
+    },
+  });
+  const thumbRendered = thumbResvg.render();
+  const encodedJpeg = jpeg.encode(
+    {
+      data: Buffer.from(thumbRendered.pixels),
+      width: thumbRendered.width,
+      height: thumbRendered.height,
+    },
+    65
+  );
 
   return {
-    buffer,
+    buffer: pngBuffer,
     width: pixelWidth,
     height: pixelHeight,
-    jpegThumbnail,
+    jpegThumbnail: Buffer.from(encodedJpeg.data).toString('base64'),
   };
 }

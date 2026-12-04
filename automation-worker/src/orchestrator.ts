@@ -241,7 +241,7 @@ export class SiscomHxHOrchestrator {
       });
 
       // 2. Render crisp mobile PNG card matching Demands (with dimensions + thumbnail)
-      const img = generateHourlyCardPng(updatedHourlyData);
+      const img = await generateHourlyCardPng(updatedHourlyData);
       const caption = `SISCOM - ${pending.hour_index}h (${formatBrDate(pending.record_date)})`;
 
       // 3. Send PNG to target group (or configured notify contact / self-chat if dry-run)

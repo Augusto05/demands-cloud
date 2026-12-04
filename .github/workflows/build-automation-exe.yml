@@ -27,9 +27,11 @@ jobs:
         working-directory: automation-worker
         run: bun install
 
-      - name: Compile Windows .exe
+      - name: Embed WASM & Font assets and compile Windows .exe
         working-directory: automation-worker
-        run: bun build src/index.ts --compile --outfile Demands-Siscom-HxH-Windows.exe
+        run: |
+          bun run src/scripts/embedAssets.ts
+          bun build src/index.ts --compile --outfile Demands-Siscom-HxH-Windows.exe
 
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
@@ -52,9 +54,10 @@ jobs:
         working-directory: automation-worker
         run: bun install
 
-      - name: Compile macOS binary
+      - name: Embed WASM & Font assets and compile macOS binary
         working-directory: automation-worker
         run: |
+          bun run src/scripts/embedAssets.ts
           bun build src/index.ts --compile --outfile Demands-Siscom-HxH-Mac
           chmod +x Demands-Siscom-HxH-Mac
           zip -j Demands-Siscom-HxH-Mac.zip Demands-Siscom-HxH-Mac

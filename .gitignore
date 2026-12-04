@@ -9,6 +9,7 @@ automation-worker/auth_info_baileys/
 automation-worker/debug/
 automation-worker/logs/
 automation-worker/instaladores/_run-worker-windows.cmd
+automation-worker/src/generatedAssets.ts
 
 # Build / Output
 dist/

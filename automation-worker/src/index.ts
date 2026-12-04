@@ -77,6 +77,8 @@ async function bootstrap(): Promise<void> {
   console.log('=======================================================');
 
   await sendHeartbeat();
+  const initialConfig = await getAutomationConfig();
+  await wa.syncNotifyPhone(initialConfig.notify_phone);
 
   // Auto-connect WhatsApp if saved session credentials already exist
   const hasSavedCreds = fs.existsSync(path.join(AUTH_DIR, 'creds.json'));

@@ -45,6 +45,8 @@ export class WhatsAppManager {
   private sentMessagesStore = new Map<string, proto.IMessage>();
   private controlMessageHandler: ((text: string, fromJid: string) => Promise<void>) | null = null;
   private allowedControlJids = new Set<string>();
+  private allowedControlLast8 = new Set<string>();
+  private lastNotifyPhone: string | null = null;
   private phoneToJidCache = new Map<string, string>();
 
   public onControlMessage(handler: (text: string, fromJid: string) => Promise<void>): void {
@@ -64,6 +66,27 @@ export class WhatsAppManager {
    * Resolves a configured phone number (e.g. "11999999999" or "+55 11 99999-9999")
    * to its exact WhatsApp JID via `onWhatsApp`, falling back to self-chat if empty.
    */
+  private registerAllowedPhoneVariants(rawDigits: string, resolvedJid?: string): void {
+    const clean = rawDigits.replace(/\D/g, '');
+    if (!clean) return;
+    const withCountry = clean.length === 10 || clean.length === 11 ? `55${clean}` : clean;
+    this.allowedControlJids.add(`${withCountry}@s.whatsapp.net`);
+    if (withCountry.length >= 8) {
+      this.allowedControlLast8.add(withCountry.slice(-8));
+    }
+    // Brazilian 9th-digit variant (55 + DD + 9 + 8digits <-> 55 + DD + 8digits)
+    if (withCountry.startsWith('55') && withCountry.length === 13 && withCountry[4] === '9') {
+      const without9 = `${withCountry.slice(0, 4)}${withCountry.slice(5)}`;
+      this.allowedControlJids.add(`${without9}@s.whatsapp.net`);
+    } else if (withCountry.startsWith('55') && withCountry.length === 12) {
+      const with9 = `${withCountry.slice(0, 4)}9${withCountry.slice(4)}`;
+      this.allowedControlJids.add(`${with9}@s.whatsapp.net`);
+    }
+    if (resolvedJid) {
+      this.allowedControlJids.add(normalizePhoneJid(resolvedJid));
+    }
+  }
+
   public async resolveControlJid(notifyPhone?: string | null): Promise<string> {
     const cleanDigits = (notifyPhone || '').replace(/\D/g, '');
     if (!cleanDigits) {
@@ -72,12 +95,13 @@ export class WhatsAppManager {
       return selfJid;
     }
 
+    this.lastNotifyPhone = cleanDigits;
     const withCountry =
       cleanDigits.length === 10 || cleanDigits.length === 11 ? `55${cleanDigits}` : cleanDigits;
 
     const cached = this.phoneToJidCache.get(withCountry);
     if (cached) {
-      this.allowedControlJids.add(cached);
+      this.registerAllowedPhoneVariants(withCountry, cached);
       return cached;
     }
 
@@ -95,14 +119,20 @@ export class WhatsAppManager {
     }
 
     this.phoneToJidCache.set(withCountry, resolved);
-    this.allowedControlJids.add(resolved);
+    this.registerAllowedPhoneVariants(withCountry, resolved);
     return resolved;
   }
 
   public async syncNotifyPhone(notifyPhone?: string | null): Promise<void> {
     this.allowedControlJids.clear();
-    if (notifyPhone && notifyPhone.replace(/\D/g, '').length >= 10 && this.isConnected()) {
-      await this.resolveControlJid(notifyPhone).catch(() => {});
+    this.allowedControlLast8.clear();
+    const clean = (notifyPhone || '').replace(/\D/g, '');
+    this.lastNotifyPhone = clean || null;
+    if (clean.length >= 10) {
+      this.registerAllowedPhoneVariants(clean);
+      if (this.isConnected()) {
+        await this.resolveControlJid(clean).catch(() => {});
+      }
     }
   }
 
@@ -169,6 +199,9 @@ export class WhatsAppManager {
           });
 
           await this.refreshGroups();
+          if (this.lastNotifyPhone) {
+            await this.syncNotifyPhone(this.lastNotifyPhone);
+          }
         }
 
         if (connection === 'close') {
@@ -220,16 +253,47 @@ export class WhatsAppManager {
           if (this.sentBotMessageIds.has(msgId)) continue;
 
           const remoteJid = normalizePhoneJid(msg.key.remoteJid);
-          const isSelfChat =
-            remoteJid === selfJid || (Boolean(selfLid) && remoteJid === selfLid);
-          const isAllowedContact = this.allowedControlJids.has(remoteJid);
+          if (!remoteJid || remoteJid.endsWith('@g.us') || remoteJid === 'status@broadcast') {
+            continue;
+          }
 
-          if (!isSelfChat && !isAllowedContact) continue;
+          const remoteJidAlt = normalizePhoneJid(
+            (msg.key as { remoteJidAlt?: string }).remoteJidAlt
+          );
+          const candidateJids = [remoteJid, remoteJidAlt].filter(Boolean);
+
+          const isSelfChat = candidateJids.some(
+            (jid) => jid === selfJid || (Boolean(selfLid) && jid === selfLid)
+          );
+
+          const isAllowedByJid = candidateJids.some((jid) => this.allowedControlJids.has(jid));
+          const isAllowedByLast8 = candidateJids.some((jid) => {
+            const digits = jid.split('@')[0]?.replace(/\D/g, '') || '';
+            return digits.length >= 8 && this.allowedControlLast8.has(digits.slice(-8));
+          });
+
+          // Check if user replied directly (quoted) to one of the bot's messages
+          const quotedId =
+            msg.message?.extendedTextMessage?.contextInfo?.stanzaId ||
+            msg.message?.ephemeralMessage?.message?.extendedTextMessage?.contextInfo?.stanzaId;
+          const isReplyToBot = Boolean(quotedId && this.sentBotMessageIds.has(quotedId));
+
+          // WhatsApp LID fallback: when a custom contact replies via @lid without remoteJidAlt
+          const isLidPrivateReply =
+            Boolean(this.lastNotifyPhone) &&
+            remoteJid.endsWith('@lid') &&
+            !msg.key.fromMe;
+
+          if (!isSelfChat && !isAllowedByJid && !isAllowedByLast8 && !isReplyToBot && !isLidPrivateReply) {
+            continue;
+          }
 
           const text = extractMessageText(msg);
           if (!text) continue;
 
-          console.log(`[whatsapp] Mensagem de controle recebida (${remoteJid}): "${text}"`);
+          console.log(
+            `[whatsapp] Mensagem de controle recebida (jid=${remoteJid}, alt=${remoteJidAlt || '-'}, fromMe=${Boolean(msg.key.fromMe)}): "${text}"`
+          );
           if (this.controlMessageHandler) {
             try {
               await this.controlMessageHandler(text, remoteJid);

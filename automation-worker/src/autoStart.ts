@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execSync } from 'node:child_process';
+import { execSync, spawn } from 'node:child_process';
 import { DATA_DIR } from './config.js';
+
+const LOCK_FILE = path.join(DATA_DIR, 'worker.pid');
 
 /**
  * Detects whether the process is running as a standalone compiled executable (.exe / Mac binary)
@@ -13,12 +15,71 @@ export function isStandaloneExecutable(): boolean {
   return !['node', 'node.exe', 'bun', 'bun.exe', 'tsx'].includes(exeName);
 }
 
+function isPidAlive(pid: number): boolean {
+  if (!pid || Number.isNaN(pid) || pid === process.pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * When launched as a standalone executable, copies itself into `~/.demands-siscom-hxh/`
- * and registers silent OS auto-start (Windows Startup VBS / macOS LaunchAgent).
+ * Acquires a single-instance PID lock so two workers NEVER run simultaneously
+ * and fight over the same WhatsApp session (statusCode 440 connectionReplaced).
+ * Returns false if another worker instance is already alive.
  */
-export function ensureAutoStartRegistered(): void {
-  if (!isStandaloneExecutable()) return;
+export function acquireSingleInstanceLock(): boolean {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+
+  if (fs.existsSync(LOCK_FILE)) {
+    try {
+      const existingPid = Number(fs.readFileSync(LOCK_FILE, 'utf8').trim());
+      if (isPidAlive(existingPid)) {
+        console.log(`[worker] Outra instância já está ativa (PID ${existingPid}). Encerrando duplicata.`);
+        return false;
+      }
+    } catch {
+      // ignore stale lock
+    }
+  }
+
+  fs.writeFileSync(LOCK_FILE, String(process.pid), 'utf8');
+
+  const cleanup = () => {
+    try {
+      if (fs.existsSync(LOCK_FILE)) {
+        const stored = Number(fs.readFileSync(LOCK_FILE, 'utf8').trim());
+        if (stored === process.pid) fs.unlinkSync(LOCK_FILE);
+      }
+    } catch {}
+  };
+
+  process.on('exit', cleanup);
+  process.on('SIGINT', () => {
+    cleanup();
+    process.exit(0);
+  });
+  process.on('SIGTERM', () => {
+    cleanup();
+    process.exit(0);
+  });
+
+  return true;
+}
+
+/**
+ * When launched as a standalone executable from Downloads/Desktop:
+ * - Copies itself to `~/.demands-siscom-hxh/`
+ * - Registers silent OS auto-start (Windows Startup VBS / macOS LaunchAgent)
+ * - Launches the background service and returns `true` so the temporary installer process exits cleanly
+ *   (preventing duplicate instances).
+ */
+export function ensureAutoStartRegistered(): { shouldExitCurrentProcess: boolean } {
+  if (!isStandaloneExecutable()) {
+    return { shouldExitCurrentProcess: false };
+  }
 
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -29,15 +90,34 @@ export function ensureAutoStartRegistered(): void {
     const isMac = process.platform === 'darwin';
     const targetBinName = isWin ? 'Demands-Siscom-HxH.exe' : 'Demands-Siscom-HxH';
     const installedBinPath = path.join(DATA_DIR, targetBinName);
-
-    // Copy binary to stable user directory if launched from Downloads/Desktop
     const currentBinPath = path.resolve(process.execPath);
-    if (currentBinPath.toLowerCase() !== installedBinPath.toLowerCase()) {
+    const runningFromInstalledPath =
+      currentBinPath.toLowerCase() === installedBinPath.toLowerCase();
+
+    // If launched from Downloads/Desktop, install into DATA_DIR, start background service, and exit this copy
+    if (!runningFromInstalledPath) {
+      // Stop any previous installed instance before updating the binary
+      if (isMac) {
+        const plistPath = path.join(os.homedir(), 'Library', 'LaunchAgents', 'com.demands.siscom-hxh.plist');
+        try {
+          execSync(`launchctl unload -w "${plistPath}"`, { stdio: 'ignore' });
+        } catch {}
+      }
+
+      if (fs.existsSync(LOCK_FILE)) {
+        try {
+          const oldPid = Number(fs.readFileSync(LOCK_FILE, 'utf8').trim());
+          if (isPidAlive(oldPid)) {
+            process.kill(oldPid, 'SIGTERM');
+          }
+        } catch {}
+      }
+
       try {
         fs.copyFileSync(currentBinPath, installedBinPath);
         if (!isWin) fs.chmodSync(installedBinPath, 0o755);
-      } catch {
-        // Ignore if already running/locked from installedBinPath
+      } catch (err) {
+        console.warn('[auto-start] Não foi possível sobrescrever binário instalado:', err);
       }
     }
 
@@ -45,19 +125,27 @@ export function ensureAutoStartRegistered(): void {
 
     if (isWin) {
       const appData = process.env.APPDATA;
-      if (!appData) return;
-      const startupDir = path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup');
-      if (!fs.existsSync(startupDir)) return;
+      if (appData) {
+        const startupDir = path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup');
+        if (fs.existsSync(startupDir)) {
+          const vbsPath = path.join(startupDir, 'Demands-Siscom-HxH.vbs');
+          const vbsContent = [
+            'Set WshShell = CreateObject("WScript.Shell")',
+            `WshShell.Run """${binToRun}""", 0, False`,
+            '',
+          ].join('\r\n');
+          fs.writeFileSync(vbsPath, vbsContent, 'utf8');
 
-      const vbsPath = path.join(startupDir, 'Demands-Siscom-HxH.vbs');
-      const vbsContent = [
-        'Set WshShell = CreateObject("WScript.Shell")',
-        `WshShell.Run """${binToRun}""", 0, False`,
-        '',
-      ].join('\r\n');
-
-      fs.writeFileSync(vbsPath, vbsContent, 'utf8');
-      console.log('[auto-start] Inicialização automática configurada no Windows.');
+          if (!runningFromInstalledPath) {
+            spawn('wscript.exe', [vbsPath], { detached: true, stdio: 'ignore' }).unref();
+            console.log('=======================================================');
+            console.log(' Aplicativo instalado e rodando em segundo plano!');
+            console.log(' Voce ja pode fechar esta janela e abrir o Demands.');
+            console.log('=======================================================');
+            return { shouldExitCurrentProcess: true };
+          }
+        }
+      }
     } else if (isMac) {
       const launchAgentsDir = path.join(os.homedir(), 'Library', 'LaunchAgents');
       fs.mkdirSync(launchAgentsDir, { recursive: true });
@@ -86,17 +174,22 @@ export function ensureAutoStartRegistered(): void {
 </dict>
 </plist>
 `;
-      if (!fs.existsSync(plistPath)) {
-        fs.writeFileSync(plistPath, plist, 'utf8');
+      fs.writeFileSync(plistPath, plist, 'utf8');
+
+      if (!runningFromInstalledPath) {
         try {
           execSync(`launchctl load -w "${plistPath}"`, { stdio: 'ignore' });
-        } catch {
-          // ignore if already loaded
-        }
-        console.log('[auto-start] Inicialização automática configurada no macOS.');
+        } catch {}
+        console.log('=======================================================');
+        console.log(' Aplicativo instalado e rodando em segundo plano!');
+        console.log(' Voce ja pode fechar esta janela e abrir o Demands.');
+        console.log('=======================================================');
+        return { shouldExitCurrentProcess: true };
       }
     }
   } catch (err) {
     console.warn('[auto-start] Aviso ao configurar início automático:', err);
   }
+
+  return { shouldExitCurrentProcess: false };
 }

@@ -121,9 +121,15 @@ export class WhatsAppManager {
           this.isConnecting = false;
           const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode;
           const loggedOut = statusCode === DisconnectReason.loggedOut;
+          const replaced = statusCode === DisconnectReason.connectionReplaced;
 
           console.log(`[whatsapp] Conexão encerrada (statusCode=${statusCode}, loggedOut=${loggedOut})`);
           this.sock = null;
+
+          if (replaced) {
+            console.warn('[whatsapp] Sessão substituída por outra instância (440). Aguardando sem reconectar em loop.');
+            return;
+          }
 
           if (loggedOut || this.manualDisconnect) {
             if (loggedOut) {

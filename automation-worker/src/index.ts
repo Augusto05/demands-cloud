@@ -1,14 +1,22 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import cron from 'node-cron';
-import { ensureAutoStartRegistered } from './autoStart.js';
+import { acquireSingleInstanceLock, ensureAutoStartRegistered } from './autoStart.js';
 import { assertEnv, DATA_DIR, env, getNowInTimezone } from './config.js';
 import { SiscomHxHOrchestrator } from './orchestrator.js';
 import { getAutomationConfig, supabase, updateAutomationConfig } from './supabase.js';
 import { WhatsAppManager } from './whatsapp.js';
 
 assertEnv();
-ensureAutoStartRegistered();
+
+const { shouldExitCurrentProcess } = ensureAutoStartRegistered();
+if (shouldExitCurrentProcess) {
+  process.exit(0);
+}
+
+if (!acquireSingleInstanceLock()) {
+  process.exit(0);
+}
 
 const AUTH_DIR = path.join(DATA_DIR, 'auth_info_baileys');
 const wa = new WhatsAppManager();

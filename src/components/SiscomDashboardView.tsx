@@ -20,7 +20,7 @@ import {
   Plus,
   Bot
 } from 'lucide-react';
-import { SiscomAutomationModal } from './SiscomAutomationModal';
+import { SiscomAutomationView } from './SiscomAutomationView';
 import {
   ResponsiveContainer,
   LineChart,
@@ -103,7 +103,7 @@ export const SiscomDashboardView: React.FC = () => {
 
   // UI & Chart Options
   const [isPrintMode, setIsPrintMode] = useState<boolean>(false);
-  const [isAutomationModalOpen, setIsAutomationModalOpen] = useState<boolean>(false);
+  const [isAutomationViewOpen, setIsAutomationViewOpen] = useState<boolean>(false);
   const [dashboardLayout, setDashboardLayout] = useState<DashboardLayout>('desktop');
   const [mailingViewMode, setMailingViewMode] = useState<MailingViewMode>('padrao');
   const [useDualAxis, setUseDualAxis] = useState<boolean>(true);
@@ -2093,6 +2093,20 @@ export const SiscomDashboardView: React.FC = () => {
   const formMediaHora = calcMediaHora(numTransferencias, numHoras);
   const formConversaoPct = calcConversaoPct(numContas, numLeads);
 
+  if (isAutomationViewOpen) {
+    return (
+      <SiscomAutomationView
+        selectedDate={selectedDate}
+        onBack={() => setIsAutomationViewOpen(false)}
+        onDataSynced={() => {
+          fetchSiscomStoreFromCloud()
+            .then((cloudStore) => setStore(cloudStore))
+            .catch(() => {});
+        }}
+      />
+    );
+  }
+
   return (
     <div className="space-y-5">
       {/* Top Action & Period Filter Bar */}
@@ -2191,7 +2205,7 @@ export const SiscomDashboardView: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => setIsAutomationModalOpen(true)}
+            onClick={() => setIsAutomationViewOpen(true)}
             className="px-3.5 py-2 rounded-xl text-xs font-extrabold border bg-emerald-500/15 text-emerald-300 border-emerald-500/35 hover:bg-emerald-500/25 hover:text-emerald-200 transition-all flex items-center gap-1.5 cursor-pointer"
             title="Configurar envio automático Hora a Hora (WhatsApp)"
           >
@@ -3502,17 +3516,6 @@ export const SiscomDashboardView: React.FC = () => {
           </div>
         </div>
       </div>
-
-      <SiscomAutomationModal
-        isOpen={isAutomationModalOpen}
-        onClose={() => setIsAutomationModalOpen(false)}
-        selectedDate={selectedDate}
-        onDataSynced={() => {
-          fetchSiscomStoreFromCloud()
-            .then((cloudStore) => setStore(cloudStore))
-            .catch(() => {});
-        }}
-      />
     </div>
   );
 };

@@ -11,10 +11,12 @@ import makeWASocket, {
 import { Boom } from '@hapi/boom';
 import pino from 'pino';
 import QRCode from 'qrcode';
-import { DATA_DIR } from './config.js';
+import { getAuthDirForUser, loadBoundUserKey } from './config.js';
 import { updateAutomationConfig } from './supabase.js';
 
-const AUTH_DIR = path.join(DATA_DIR, 'auth_info_baileys');
+function getCurrentAuthDir(): string {
+  return getAuthDirForUser(loadBoundUserKey() || 'admin');
+}
 
 function normalizePhoneJid(jid: string | undefined | null): string {
   if (!jid) return '';
@@ -147,8 +149,9 @@ export class WhatsAppManager {
         whatsapp_qr_code: null,
       });
 
-      fs.mkdirSync(AUTH_DIR, { recursive: true });
-      const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+      const authDir = getCurrentAuthDir();
+      fs.mkdirSync(authDir, { recursive: true });
+      const { state, saveCreds } = await useMultiFileAuthState(authDir);
       const { version } = await fetchLatestBaileysVersion();
 
       const sock = makeWASocket({
@@ -220,7 +223,7 @@ export class WhatsAppManager {
 
           if (loggedOut || this.manualDisconnect) {
             if (loggedOut) {
-              fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+              fs.rmSync(getCurrentAuthDir(), { recursive: true, force: true });
             }
             await updateAutomationConfig({
               whatsapp_status: 'disconnected',
@@ -325,7 +328,7 @@ export class WhatsAppManager {
       }
     } finally {
       if (clearSession) {
-        fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+        fs.rmSync(getCurrentAuthDir(), { recursive: true, force: true });
       }
       await updateAutomationConfig({
         whatsapp_status: 'disconnected',

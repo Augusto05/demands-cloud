@@ -46,6 +46,7 @@ export interface SiscomAutomationConfig {
 
 export interface SiscomAutomationRun {
   id: string;
+  user_key: string;
   record_date: string;
   hour_index: number;
   hour_label: string;
@@ -63,6 +64,10 @@ export interface SiscomAutomationRun {
   updated_at: string;
 }
 
+export function getAutomationUserKey(): string {
+  return getCurrentUsername().trim().toLowerCase() || 'admin';
+}
+
 export function isWorkerOnline(heartbeatIso: string | null | undefined): boolean {
   if (!heartbeatIso) return false;
   const diffMs = Date.now() - new Date(heartbeatIso).getTime();
@@ -71,10 +76,12 @@ export function isWorkerOnline(heartbeatIso: string | null | undefined): boolean
 
 export async function fetchAutomationConfig(): Promise<SiscomAutomationConfig | null> {
   if (!supabase || !isSupabaseConfigured) return null;
+  const userKey = getAutomationUserKey();
+
   const { data, error } = await supabase
     .from('siscom_automation_config')
     .select('*')
-    .eq('id', 'default')
+    .eq('id', userKey)
     .maybeSingle();
 
   if (error) {
@@ -83,11 +90,22 @@ export async function fetchAutomationConfig(): Promise<SiscomAutomationConfig | 
   }
 
   if (!data) {
-    const { data: created } = await supabase
+    // Create a clean, isolated configuration row for this user
+    const { data: created, error: createErr } = await supabase
       .from('siscom_automation_config')
-      .upsert({ id: 'default', user_key: getCurrentUsername().trim().toLowerCase() })
+      .upsert({
+        id: userKey,
+        user_key: userKey,
+        enabled: false,
+        whatsapp_status: 'disconnected',
+      })
       .select('*')
       .single();
+
+    if (createErr) {
+      console.error('[siscomAutomationService] Erro ao criar config do usuário:', createErr.message);
+      return null;
+    }
     return (created as SiscomAutomationConfig) || null;
   }
 
@@ -99,7 +117,6 @@ export async function updateAutomationSettings(
     Pick<
       SiscomAutomationConfig,
       | 'enabled'
-      | 'user_key'
       | 'notify_phone'
       | 'target_group_jid'
       | 'target_group_name'
@@ -119,13 +136,15 @@ export async function updateAutomationSettings(
   >
 ): Promise<boolean> {
   if (!supabase || !isSupabaseConfigured) return false;
+  const userKey = getAutomationUserKey();
+
   const { error } = await supabase
     .from('siscom_automation_config')
     .update({
       ...patch,
       updated_at: new Date().toISOString(),
     })
-    .eq('id', 'default');
+    .eq('id', userKey);
 
   if (error) {
     console.error('[siscomAutomationService] Erro ao salvar configurações:', error.message);
@@ -136,6 +155,8 @@ export async function updateAutomationSettings(
 
 export async function sendWorkerCommand(command: string): Promise<boolean> {
   if (!supabase || !isSupabaseConfigured) return false;
+  const userKey = getAutomationUserKey();
+
   const { error } = await supabase
     .from('siscom_automation_config')
     .update({
@@ -143,7 +164,7 @@ export async function sendWorkerCommand(command: string): Promise<boolean> {
       pending_command_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     })
-    .eq('id', 'default');
+    .eq('id', userKey);
 
   if (error) {
     console.error('[siscomAutomationService] Erro ao enviar comando:', error.message);
@@ -154,9 +175,12 @@ export async function sendWorkerCommand(command: string): Promise<boolean> {
 
 export async function fetchAutomationRuns(recordDate: string): Promise<SiscomAutomationRun[]> {
   if (!supabase || !isSupabaseConfigured) return [];
+  const userKey = getAutomationUserKey();
+
   const { data, error } = await supabase
     .from('siscom_automation_runs')
     .select('*')
+    .eq('user_key', userKey)
     .eq('record_date', recordDate)
     .order('hour_index', { ascending: true });
 
@@ -172,12 +196,13 @@ export function subscribeAutomationRealtime(callbacks: {
   onRunsChange: () => void;
 }): () => void {
   if (!supabase || !isSupabaseConfigured) return () => {};
+  const userKey = getAutomationUserKey();
 
   const channel = supabase
-    .channel('demands_siscom_automation_ui')
+    .channel(`demands_siscom_automation_ui_${userKey}`)
     .on(
       'postgres_changes',
-      { event: '*', schema: 'public', table: 'siscom_automation_config', filter: 'id=eq.default' },
+      { event: '*', schema: 'public', table: 'siscom_automation_config', filter: `id=eq.${userKey}` },
       (payload) => {
         if (payload.new && typeof payload.new === 'object') {
           callbacks.onConfigChange(payload.new as SiscomAutomationConfig);
@@ -186,7 +211,7 @@ export function subscribeAutomationRealtime(callbacks: {
     )
     .on(
       'postgres_changes',
-      { event: '*', schema: 'public', table: 'siscom_automation_runs' },
+      { event: '*', schema: 'public', table: 'siscom_automation_runs', filter: `user_key=eq.${userKey}` },
       () => {
         callbacks.onRunsChange();
       }

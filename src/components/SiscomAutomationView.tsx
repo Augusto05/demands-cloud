@@ -25,6 +25,7 @@ import {
   SiscomAutomationRun,
   DEFAULT_DOWNLOAD_WIN_URL,
   DEFAULT_DOWNLOAD_MAC_URL,
+  getAutomationUserKey,
   fetchAutomationConfig,
   fetchAutomationRuns,
   updateAutomationSettings,
@@ -284,7 +285,8 @@ export const SiscomAutomationView: React.FC<SiscomAutomationViewProps> = ({
               )}
             </div>
             <p className="text-xs text-neutral-400 mt-0.5">
-              Envio automático da tabela Siscom no WhatsApp de segunda a sexta.
+              Envio automático da tabela Siscom no WhatsApp de segunda a sexta · conta{' '}
+              <span className="text-neutral-200 font-medium">{getAutomationUserKey()}</span>
             </p>
           </div>
         </div>
@@ -421,8 +423,8 @@ export const SiscomAutomationView: React.FC<SiscomAutomationViewProps> = ({
                 </p>
                 <button
                   type="button"
-                  onClick={() => handleCommand('connect', 'Gerar QR Code')}
-                  disabled={!workerOnline || commandBusy !== null}
+                  onClick={() => handleCommand('connect', 'Conectar WhatsApp')}
+                  disabled={commandBusy !== null}
                   className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-neutral-950 text-xs font-bold inline-flex items-center gap-2 disabled:opacity-40 cursor-pointer transition-colors"
                 >
                   {commandBusy === 'connect' || waStatus === 'connecting' ? (

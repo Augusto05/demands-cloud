@@ -1,9 +1,13 @@
 import { createClient } from '@supabase/supabase-js';
-import { env, formatHourLabel } from './config.js';
+import { env, formatHourLabel, loadBoundUserKey } from './config.js';
 
 export const supabase = createClient(env.supabaseUrl, env.supabaseKey, {
   auth: { persistSession: false },
 });
+
+function resolveUserKey(override?: string): string {
+  return (override || loadBoundUserKey() || env.demandsUserKey || 'admin').trim().toLowerCase();
+}
 
 export interface AutomationConfig {
   id: string;
@@ -39,6 +43,7 @@ export interface AutomationConfig {
 
 export interface AutomationRun {
   id: string;
+  user_key: string;
   record_date: string;
   hour_index: number;
   hour_label: string;
@@ -82,21 +87,41 @@ export interface SiscomStore {
   records: Record<string, SiscomDailyRecord>;
 }
 
-export async function getAutomationConfig(): Promise<AutomationConfig> {
+export async function findUnclaimedConnectRequest(): Promise<AutomationConfig | null> {
+  const twoMinAgo = new Date(Date.now() - 120_000).toISOString();
   const { data, error } = await supabase
     .from('siscom_automation_config')
     .select('*')
-    .eq('id', 'default')
-    .single();
+    .eq('pending_command', 'connect')
+    .gte('pending_command_at', twoMinAgo)
+    .order('pending_command_at', { ascending: false })
+    .limit(5);
+
+  if (error || !data || data.length === 0) return null;
+  // Prefer a row whose worker is not currently online elsewhere
+  const now = Date.now();
+  const unclaimed = (data as AutomationConfig[]).find(
+    (row) => !row.worker_last_heartbeat || now - new Date(row.worker_last_heartbeat).getTime() > 90_000
+  );
+  return unclaimed || (data[0] as AutomationConfig);
+}
+
+export async function getAutomationConfig(userKeyOverride?: string): Promise<AutomationConfig> {
+  const userKey = resolveUserKey(userKeyOverride);
+  const { data, error } = await supabase
+    .from('siscom_automation_config')
+    .select('*')
+    .eq('id', userKey)
+    .maybeSingle();
 
   if (error || !data) {
     const { data: created, error: insertErr } = await supabase
       .from('siscom_automation_config')
-      .upsert({ id: 'default', user_key: env.demandsUserKey })
+      .upsert({ id: userKey, user_key: userKey })
       .select('*')
       .single();
     if (insertErr || !created) {
-      throw new Error(`Erro ao carregar/criar siscom_automation_config: ${insertErr?.message}`);
+      throw new Error(`Erro ao carregar/criar siscom_automation_config (${userKey}): ${insertErr?.message}`);
     }
     return created as AutomationConfig;
   }
@@ -105,25 +130,30 @@ export async function getAutomationConfig(): Promise<AutomationConfig> {
 }
 
 export async function updateAutomationConfig(
-  patch: Partial<Omit<AutomationConfig, 'id'>>
+  patch: Partial<Omit<AutomationConfig, 'id'>>,
+  userKeyOverride?: string
 ): Promise<void> {
+  const userKey = resolveUserKey(userKeyOverride);
   const { error } = await supabase
     .from('siscom_automation_config')
     .update({
       ...patch,
       updated_at: new Date().toISOString(),
     })
-    .eq('id', 'default');
+    .eq('id', userKey);
 
   if (error) {
-    console.error('[supabase] Erro ao atualizar siscom_automation_config:', error.message);
+    console.error(`[supabase] Erro ao atualizar siscom_automation_config (${userKey}):`, error.message);
   }
 }
 
 export async function upsertAutomationRun(
-  run: Partial<AutomationRun> & { record_date: string; hour_index: number }
+  run: Partial<AutomationRun> & { record_date: string; hour_index: number },
+  userKeyOverride?: string
 ): Promise<AutomationRun> {
+  const userKey = resolveUserKey(userKeyOverride);
   const payload = {
+    user_key: userKey,
     hour_label: formatHourLabel(run.hour_index),
     ...run,
     updated_at: new Date().toISOString(),
@@ -131,7 +161,7 @@ export async function upsertAutomationRun(
 
   const { data, error } = await supabase
     .from('siscom_automation_runs')
-    .upsert(payload, { onConflict: 'record_date,hour_index' })
+    .upsert(payload, { onConflict: 'user_key,record_date,hour_index' })
     .select('*')
     .single();
 
@@ -141,10 +171,15 @@ export async function upsertAutomationRun(
   return data as AutomationRun;
 }
 
-export async function getPendingAwaitingRun(recordDate?: string): Promise<AutomationRun | null> {
+export async function getPendingAwaitingRun(
+  recordDate?: string,
+  userKeyOverride?: string
+): Promise<AutomationRun | null> {
+  const userKey = resolveUserKey(userKeyOverride);
   let query = supabase
     .from('siscom_automation_runs')
     .select('*')
+    .eq('user_key', userKey)
     .eq('status', 'awaiting_accounts')
     .order('prompted_at', { ascending: false })
     .limit(1);
@@ -163,11 +198,14 @@ export async function getPendingAwaitingRun(recordDate?: string): Promise<Automa
 
 export async function getRunByDateAndHour(
   recordDate: string,
-  hourIndex: number
+  hourIndex: number,
+  userKeyOverride?: string
 ): Promise<AutomationRun | null> {
+  const userKey = resolveUserKey(userKeyOverride);
   const { data } = await supabase
     .from('siscom_automation_runs')
     .select('*')
+    .eq('user_key', userKey)
     .eq('record_date', recordDate)
     .eq('hour_index', hourIndex)
     .maybeSingle();

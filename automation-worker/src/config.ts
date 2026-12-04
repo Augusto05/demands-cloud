@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import 'dotenv/config';
@@ -7,6 +8,60 @@ const DEFAULT_SUPABASE_URL = 'https://wabdtfnzwrqtakauexln.supabase.co';
 const DEFAULT_SUPABASE_KEY = 'sb_publishable_wsC3N1fAJ4tBAUH0y_NOfQ_dku2r0S0';
 
 export const DATA_DIR = path.join(os.homedir(), '.demands-siscom-hxh');
+const PROFILE_FILE = path.join(DATA_DIR, 'profile.json');
+
+let activeUserKey: string | null = null;
+
+export function loadBoundUserKey(): string | null {
+  if (activeUserKey) return activeUserKey;
+  if (process.env.DEMANDS_USER_KEY?.trim()) {
+    activeUserKey = process.env.DEMANDS_USER_KEY.trim().toLowerCase();
+    return activeUserKey;
+  }
+  try {
+    if (fs.existsSync(PROFILE_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(PROFILE_FILE, 'utf8'));
+      if (parsed?.userKey && typeof parsed.userKey === 'string') {
+        activeUserKey = parsed.userKey.trim().toLowerCase();
+        return activeUserKey;
+      }
+    }
+  } catch {}
+
+  // Legacy migration: if previous auth_info_baileys/creds.json already exists on this PC, bind to 'admin'
+  const legacyCreds = path.join(DATA_DIR, 'auth_info_baileys', 'creds.json');
+  if (fs.existsSync(legacyCreds)) {
+    saveBoundUserKey('admin');
+    return 'admin';
+  }
+
+  return null;
+}
+
+export function saveBoundUserKey(userKey: string): string {
+  const clean = userKey.trim().toLowerCase();
+  activeUserKey = clean;
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(PROFILE_FILE, JSON.stringify({ userKey: clean, boundAt: new Date().toISOString() }, null, 2));
+  return clean;
+}
+
+export function clearBoundUserKey(): void {
+  activeUserKey = null;
+  try {
+    if (fs.existsSync(PROFILE_FILE)) fs.unlinkSync(PROFILE_FILE);
+  } catch {}
+}
+
+export function getAuthDirForUser(userKey: string): string {
+  const clean = userKey.trim().toLowerCase();
+  // Preserve legacy folder for 'admin' if it already has creds.json
+  const legacyDir = path.join(DATA_DIR, 'auth_info_baileys');
+  if (clean === 'admin' && fs.existsSync(path.join(legacyDir, 'creds.json'))) {
+    return legacyDir;
+  }
+  return path.join(DATA_DIR, `auth_info_baileys_${clean}`);
+}
 
 export const env = {
   supabaseUrl: process.env.SUPABASE_URL || DEFAULT_SUPABASE_URL,

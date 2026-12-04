@@ -97,6 +97,7 @@ export const SiscomAutomationView: React.FC<SiscomAutomationViewProps> = ({
 
   // Editable form state
   const [targetGroupJid, setTargetGroupJid] = useState('');
+  const [notifyPhone, setNotifyPhone] = useState('');
   const [startHour, setStartHour] = useState(9);
   const [endHour, setEndHour] = useState(18);
   const [minuteOffset, setMinuteOffset] = useState(15);
@@ -127,6 +128,7 @@ export const SiscomAutomationView: React.FC<SiscomAutomationViewProps> = ({
 
   const hydrateFormFromConfig = useCallback((cfg: SiscomAutomationConfig) => {
     setTargetGroupJid(cfg.target_group_jid || '');
+    setNotifyPhone(cfg.notify_phone || '');
     setStartHour(cfg.schedule_start_hour ?? 9);
     setEndHour(cfg.schedule_end_hour ?? 18);
     setMinuteOffset(cfg.minute_offset ?? 15);
@@ -201,9 +203,11 @@ export const SiscomAutomationView: React.FC<SiscomAutomationViewProps> = ({
   const handleSaveSettings = async () => {
     setSaving(true);
     const selectedGroup = groups.find((g) => g.jid === targetGroupJid);
+    const cleanPhone = notifyPhone.replace(/\D/g, '');
     const ok = await updateAutomationSettings({
       target_group_jid: targetGroupJid || null,
       target_group_name: selectedGroup?.name || config?.target_group_name || null,
+      notify_phone: cleanPhone || null,
       schedule_start_hour: startHour,
       schedule_end_hour: endHour,
       minute_offset: minuteOffset,
@@ -392,7 +396,10 @@ export const SiscomAutomationView: React.FC<SiscomAutomationViewProps> = ({
                   </div>
                 </div>
                 <p className="text-xs text-neutral-400 leading-relaxed">
-                  A pergunta de <span className="text-neutral-200">Contas Abertas</span> será enviada na conversa pessoal (<span className="text-neutral-200">Você</span>) deste número.
+                  Perguntas de <span className="text-neutral-200">Contas Abertas</span>, testes e confirmações vão para{' '}
+                  <span className="text-neutral-200 font-mono">
+                    {notifyPhone.replace(/\D/g, '') ? `+${notifyPhone.replace(/\D/g, '')}` : 'sua conversa pessoal (Você)'}
+                  </span>.
                 </p>
               </div>
             ) : waStatus === 'qr_pending' && config?.whatsapp_qr_code ? (
@@ -478,6 +485,19 @@ export const SiscomAutomationView: React.FC<SiscomAutomationViewProps> = ({
                   </option>
                 ))}
               </select>
+            </div>
+
+            <div>
+              <label className="block text-xs text-neutral-400 mb-1.5">
+                Número para perguntas, testes e confirmações <span className="text-neutral-500">(opcional)</span>
+              </label>
+              <input
+                type="text"
+                value={notifyPhone}
+                onChange={(e) => setNotifyPhone(e.target.value)}
+                placeholder="Vazio = seu próprio número (ex: 5511999999999)"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#161616] border border-[#262626] text-xs text-white placeholder:text-neutral-500 focus:outline-none focus:border-neutral-400 font-mono"
+              />
             </div>
 
             <div className="grid grid-cols-4 gap-3">
@@ -571,7 +591,7 @@ export const SiscomAutomationView: React.FC<SiscomAutomationViewProps> = ({
             className="px-3.5 py-2 rounded-xl bg-[#181818] hover:bg-[#222222] border border-[#2a2a2a] text-xs font-semibold text-neutral-200 inline-flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
           >
             <Play className="w-3.5 h-3.5 text-amber-400" />
-            Testar no meu WhatsApp
+            {notifyPhone.replace(/\D/g, '') ? 'Enviar teste ao contato' : 'Testar no meu WhatsApp'}
           </button>
           <button
             type="button"

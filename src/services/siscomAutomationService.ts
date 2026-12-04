@@ -20,6 +20,7 @@ export interface SiscomAutomationConfig {
   whatsapp_qr_code: string | null;
   whatsapp_phone: string | null;
   whatsapp_name: string | null;
+  notify_phone?: string | null;
   target_group_jid: string | null;
   target_group_name: string | null;
   available_groups: SiscomAutomationGroup[];
@@ -99,6 +100,7 @@ export async function updateAutomationSettings(
       SiscomAutomationConfig,
       | 'enabled'
       | 'user_key'
+      | 'notify_phone'
       | 'target_group_jid'
       | 'target_group_name'
       | 'schedule_start_hour'

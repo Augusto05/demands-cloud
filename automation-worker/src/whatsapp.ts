@@ -41,10 +41,12 @@ export class WhatsAppManager {
   private isConnecting = false;
   private manualDisconnect = false;
   private sentBotMessageIds = new Set<string>();
-  private selfChatHandler: ((text: string) => Promise<void>) | null = null;
+  private controlMessageHandler: ((text: string, fromJid: string) => Promise<void>) | null = null;
+  private allowedControlJids = new Set<string>();
+  private phoneToJidCache = new Map<string, string>();
 
-  public onSelfChatMessage(handler: (text: string) => Promise<void>): void {
-    this.selfChatHandler = handler;
+  public onControlMessage(handler: (text: string, fromJid: string) => Promise<void>): void {
+    this.controlMessageHandler = handler;
   }
 
   public isConnected(): boolean {
@@ -54,6 +56,52 @@ export class WhatsAppManager {
   public getSelfJid(): string | null {
     if (!this.sock?.user?.id) return null;
     return normalizePhoneJid(this.sock.user.id);
+  }
+
+  /**
+   * Resolves a configured phone number (e.g. "11999999999" or "+55 11 99999-9999")
+   * to its exact WhatsApp JID via `onWhatsApp`, falling back to self-chat if empty.
+   */
+  public async resolveControlJid(notifyPhone?: string | null): Promise<string> {
+    const cleanDigits = (notifyPhone || '').replace(/\D/g, '');
+    if (!cleanDigits) {
+      const selfJid = this.getSelfJid();
+      if (!selfJid) throw new Error('WhatsApp não conectado.');
+      return selfJid;
+    }
+
+    const withCountry =
+      cleanDigits.length === 10 || cleanDigits.length === 11 ? `55${cleanDigits}` : cleanDigits;
+
+    const cached = this.phoneToJidCache.get(withCountry);
+    if (cached) {
+      this.allowedControlJids.add(cached);
+      return cached;
+    }
+
+    let resolved = `${withCountry}@s.whatsapp.net`;
+    if (this.sock) {
+      try {
+        const results = await this.sock.onWhatsApp(withCountry);
+        const match = Array.isArray(results) ? results.find((r) => r.exists && r.jid) : null;
+        if (match?.jid) {
+          resolved = normalizePhoneJid(match.jid);
+        }
+      } catch (err) {
+        console.warn('[whatsapp] Aviso ao resolver número no WhatsApp:', err);
+      }
+    }
+
+    this.phoneToJidCache.set(withCountry, resolved);
+    this.allowedControlJids.add(resolved);
+    return resolved;
+  }
+
+  public async syncNotifyPhone(notifyPhone?: string | null): Promise<void> {
+    this.allowedControlJids.clear();
+    if (notifyPhone && notifyPhone.replace(/\D/g, '').length >= 10 && this.isConnected()) {
+      await this.resolveControlJid(notifyPhone).catch(() => {});
+    }
   }
 
   public async connect(): Promise<void> {
@@ -168,18 +216,19 @@ export class WhatsAppManager {
           const remoteJid = normalizePhoneJid(msg.key.remoteJid);
           const isSelfChat =
             remoteJid === selfJid || (Boolean(selfLid) && remoteJid === selfLid);
+          const isAllowedContact = this.allowedControlJids.has(remoteJid);
 
-          if (!isSelfChat) continue;
+          if (!isSelfChat && !isAllowedContact) continue;
 
           const text = extractMessageText(msg);
           if (!text) continue;
 
-          console.log(`[whatsapp] Mensagem recebida no self-chat: "${text}"`);
-          if (this.selfChatHandler) {
+          console.log(`[whatsapp] Mensagem de controle recebida (${remoteJid}): "${text}"`);
+          if (this.controlMessageHandler) {
             try {
-              await this.selfChatHandler(text);
+              await this.controlMessageHandler(text, remoteJid);
             } catch (err) {
-              console.error('[whatsapp] Erro no handler de self-chat:', err);
+              console.error('[whatsapp] Erro no handler de mensagem de controle:', err);
             }
           }
         }
@@ -249,12 +298,12 @@ export class WhatsAppManager {
     }
   }
 
-  public async sendSelfMessage(text: string): Promise<void> {
-    const selfJid = this.getSelfJid();
-    if (!this.sock || !selfJid) {
-      throw new Error('WhatsApp não conectado para enviar mensagem no self-chat.');
+  public async sendControlMessage(text: string, notifyPhone?: string | null): Promise<void> {
+    if (!this.sock || !this.isConnected()) {
+      throw new Error('WhatsApp não conectado para enviar mensagem.');
     }
-    const sent = await this.sock.sendMessage(selfJid, { text });
+    const targetJid = await this.resolveControlJid(notifyPhone);
+    const sent = await this.sock.sendMessage(targetJid, { text });
     this.trackBotMessage(sent);
   }
 

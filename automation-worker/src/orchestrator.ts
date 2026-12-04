@@ -170,8 +170,8 @@ export class SiscomHxHOrchestrator {
         `Me informe para eu enviar o hora a hora.\n` +
         `_(Coletado: ${transferencias} transf. | ${abandonos} aband.)_`;
 
-      await this.wa.sendSelfMessage(promptMsg);
-      console.log(`[orchestrator] Pergunta enviada no self-chat para ${targetHour}h.`);
+      await this.wa.sendControlMessage(promptMsg, config.notify_phone);
+      console.log(`[orchestrator] Pergunta enviada (${config.notify_phone || 'self-chat'}) para ${targetHour}h.`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error(`[orchestrator] Erro na coleta das ${targetHour}h:`, msg);
@@ -183,8 +183,9 @@ export class SiscomHxHOrchestrator {
         error_message: msg,
       });
       if (this.wa.isConnected()) {
+        const cfg = await getAutomationConfig().catch(() => null);
         await this.wa
-          .sendSelfMessage(`⚠️ Erro ao coletar dados HxH Siscom (${targetHour}h): ${msg}`)
+          .sendControlMessage(`⚠️ Erro ao coletar dados HxH Siscom (${targetHour}h): ${msg}`, cfg?.notify_phone)
           .catch(() => {});
       }
     } finally {
@@ -193,26 +194,29 @@ export class SiscomHxHOrchestrator {
   }
 
   /**
-   * Handles incoming messages in the user's self-chat when a run is awaiting accounts count.
+   * Handles incoming messages in the configured control contact (or self-chat)
+   * when a run is awaiting accounts count.
    */
-  public async handleSelfChatReply(text: string): Promise<void> {
+  public async handleControlReply(text: string): Promise<void> {
     const { dateStr } = getNowInTimezone();
     const pending = await getPendingAwaitingRun(dateStr);
     if (!pending) return;
 
+    const config = await getAutomationConfig();
     const contasAbertas = parseAccountsReply(text);
     if (contasAbertas === null) {
-      await this.wa.sendSelfMessage(
+      await this.wa.sendControlMessage(
         `Não identifiquei o número de contas abertas para as ${pending.hour_index}h. ` +
-          `Por favor, responda apenas com o número (ex: 0, 1, 2).`
+          `Por favor, responda apenas com o número (ex: 0, 1, 2).`,
+        config.notify_phone
       );
       return;
     }
 
-    const config = await getAutomationConfig();
     if (!pending.is_dry_run && !config.target_group_jid) {
-      await this.wa.sendSelfMessage(
-        `⚠️ Nenhum grupo de destino está selecionado no Demands (Automação HxH). Selecione o grupo e responda o número novamente.`
+      await this.wa.sendControlMessage(
+        `⚠️ Nenhum grupo de destino está selecionado no Demands (Automação HxH). Selecione o grupo e responda o número novamente.`,
+        config.notify_phone
       );
       return;
     }
@@ -240,18 +244,20 @@ export class SiscomHxHOrchestrator {
       const pngBuffer = generateHourlyCardPng(updatedHourlyData);
       const caption = `SISCOM - ${pending.hour_index}h (${formatBrDate(pending.record_date)})`;
 
-      // 3. Send PNG to target group (or self-chat if dry-run)
+      // 3. Send PNG to target group (or configured notify contact / self-chat if dry-run)
       if (pending.is_dry_run) {
-        const selfJid = this.wa.getSelfJid();
-        if (!selfJid) throw new Error('Self JID indisponível.');
-        await this.wa.sendImage(selfJid, pngBuffer, `[TESTE] ${caption}`);
+        const controlJid = await this.wa.resolveControlJid(config.notify_phone);
+        await this.wa.sendImage(controlJid, pngBuffer, `[TESTE] ${caption}`);
       } else {
         await this.wa.sendImage(config.target_group_jid!, pngBuffer, caption);
       }
 
-      // 4. Confirm in self-chat
+      // 4. Confirm in configured notify contact / self-chat
       const dryPrefix = pending.is_dry_run ? '[TESTE] ' : '';
-      await this.wa.sendSelfMessage(`${dryPrefix}Hora a hora Siscom enviado (${pending.hour_index}h)`);
+      await this.wa.sendControlMessage(
+        `${dryPrefix}Hora a hora Siscom enviado (${pending.hour_index}h)`,
+        config.notify_phone
+      );
 
       await upsertAutomationRun({
         record_date: pending.record_date,
@@ -273,13 +279,13 @@ export class SiscomHxHOrchestrator {
         error_message: msg,
       });
       await this.wa
-        .sendSelfMessage(`⚠️ Erro ao enviar HxH Siscom (${pending.hour_index}h): ${msg}`)
+        .sendControlMessage(`⚠️ Erro ao enviar HxH Siscom (${pending.hour_index}h): ${msg}`, config.notify_phone)
         .catch(() => {});
     }
   }
 
   /**
-   * Sends a gentle reminder in self-chat if an awaiting run has not been answered after reminder_minutes.
+   * Sends a gentle reminder if an awaiting run has not been answered after reminder_minutes.
    */
   public async checkPendingReminder(): Promise<void> {
     if (!this.wa.isConnected()) return;
@@ -296,8 +302,9 @@ export class SiscomHxHOrchestrator {
         hour_index: pending.hour_index,
         reminded_at: new Date().toISOString(),
       });
-      await this.wa.sendSelfMessage(
-        `⏰ Lembrete: ainda aguardando o número de contas abertas da Siscom (${pending.hour_index}h) para enviar o hora a hora.`
+      await this.wa.sendControlMessage(
+        `⏰ Lembrete: ainda aguardando o número de contas abertas da Siscom (${pending.hour_index}h) para enviar o hora a hora.`,
+        config.notify_phone
       );
     }
   }

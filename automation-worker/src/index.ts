@@ -22,14 +22,15 @@ const AUTH_DIR = path.join(DATA_DIR, 'auth_info_baileys');
 const wa = new WhatsAppManager();
 const orchestrator = new SiscomHxHOrchestrator(wa);
 
-wa.onSelfChatMessage(async (text) => {
-  await orchestrator.handleSelfChatReply(text);
+wa.onControlMessage(async (text) => {
+  await orchestrator.handleControlReply(text);
 });
 
 let lastProcessedCommandAt: string | null = null;
 
 async function processPendingCommand(): Promise<void> {
   const config = await getAutomationConfig();
+  await wa.syncNotifyPhone(config.notify_phone);
   if (!config.pending_command) return;
   if (config.pending_command_at && config.pending_command_at === lastProcessedCommandAt) return;
 

@@ -13,6 +13,7 @@ export interface AutomationConfig {
   whatsapp_qr_code: string | null;
   whatsapp_phone: string | null;
   whatsapp_name: string | null;
+  notify_phone?: string | null;
   target_group_jid: string | null;
   target_group_name: string | null;
   available_groups: Array<{ jid: string; name: string; participantsCount?: number }>;

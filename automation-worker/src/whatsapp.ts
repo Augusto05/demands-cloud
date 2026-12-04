@@ -384,7 +384,12 @@ export class WhatsAppManager {
     this.trackBotMessage(sent);
   }
 
-  public async sendImage(jid: string, pngBuffer: Buffer, caption: string): Promise<void> {
+  public async sendImage(
+    jid: string,
+    pngBuffer: Buffer,
+    caption: string,
+    meta?: { width?: number; height?: number; jpegThumbnail?: string }
+  ): Promise<void> {
     if (!this.sock || !this.isConnected()) {
       throw new Error('WhatsApp não conectado para enviar imagem.');
     }
@@ -392,6 +397,9 @@ export class WhatsAppManager {
       image: pngBuffer,
       mimetype: 'image/png',
       caption,
+      width: meta?.width,
+      height: meta?.height,
+      jpegThumbnail: meta?.jpegThumbnail,
     });
     this.trackBotMessage(sent);
   }

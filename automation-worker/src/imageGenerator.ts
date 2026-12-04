@@ -11,11 +11,19 @@ function formatHourDisplay(hourLabel: string, hourIndex: number): string {
   return `${hourIndex}h`;
 }
 
+export interface GeneratedHourlyImage {
+  buffer: Buffer;
+  width: number;
+  height: number;
+  jpegThumbnail: string; // base64 JPEG for WhatsApp bubble aspect ratio
+}
+
 /**
  * Generates a crisp 2x Retina PNG of ONLY the mobile "OPERAÇÃO HORA A HORA" card,
- * matching SiscomDashboardView.tsx pixel-for-pixel.
+ * matching SiscomDashboardView.tsx pixel-for-pixel, along with exact dimensions and
+ * a base64 JPEG thumbnail so WhatsApp renders the full landscape bubble without cropping.
  */
-export function generateHourlyCardPng(hourlyData: SiscomHourlyItem[]): Buffer {
+export function generateHourlyCardPng(hourlyData: SiscomHourlyItem[]): GeneratedHourlyImage {
   // Filter rows that have any activity (or keep all up to the latest populated hour)
   const rows = hourlyData.filter(
     (it) => getHourlyTransf(it) > 0 || it.contasAbertas > 0 || (it.abandonos || 0) > 0
@@ -220,5 +228,22 @@ export function generateHourlyCardPng(hourlyData: SiscomHourlyItem[]): Buffer {
   ctx.fillStyle = '#FFFFFF';
   ctx.fillText(`${avgAbandonos.toFixed(1).replace('.', ',')}%`, col6Center, totaisMid);
 
-  return canvas.toBuffer('image/png');
+  const pixelWidth = width * scale;
+  const pixelHeight = height * scale;
+  const buffer = canvas.toBuffer('image/png');
+
+  // Generate lightweight proportional JPEG thumbnail (240px wide) for WhatsApp preview
+  const thumbW = 240;
+  const thumbH = Math.max(40, Math.round((pixelHeight / pixelWidth) * thumbW));
+  const thumbCanvas = createCanvas(thumbW, thumbH);
+  const tctx = thumbCanvas.getContext('2d');
+  tctx.drawImage(canvas, 0, 0, thumbW, thumbH);
+  const jpegThumbnail = thumbCanvas.toBuffer('image/jpeg', 65).toString('base64');
+
+  return {
+    buffer,
+    width: pixelWidth,
+    height: pixelHeight,
+    jpegThumbnail,
+  };
 }

@@ -10,9 +10,11 @@ const sample = [
   { hourIndex: 12, hourLabel: '12h - 13h', transferencias: 39, contasAbertas: 1, abandonos: 5 },
 ];
 
-const buf = generateHourlyCardPng(sample);
+const img = generateHourlyCardPng(sample);
 const outDir = path.resolve(process.cwd(), 'debug');
 fs.mkdirSync(outDir, { recursive: true });
 const outPath = path.join(outDir, 'sample-hourly-card.png');
-fs.writeFileSync(outPath, buf);
-console.log(`PNG gerado com sucesso em: ${outPath} (${buf.length} bytes)`);
+fs.writeFileSync(outPath, img.buffer);
+console.log(
+  `PNG gerado com sucesso em: ${outPath} (${img.buffer.length} bytes, ${img.width}x${img.height}, thumb=${img.jpegThumbnail.length} chars)`
+);

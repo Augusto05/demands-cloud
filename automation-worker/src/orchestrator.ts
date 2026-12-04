@@ -240,16 +240,16 @@ export class SiscomHxHOrchestrator {
         contasAbertas,
       });
 
-      // 2. Render crisp mobile PNG card matching Demands
-      const pngBuffer = generateHourlyCardPng(updatedHourlyData);
+      // 2. Render crisp mobile PNG card matching Demands (with dimensions + thumbnail)
+      const img = generateHourlyCardPng(updatedHourlyData);
       const caption = `SISCOM - ${pending.hour_index}h (${formatBrDate(pending.record_date)})`;
 
       // 3. Send PNG to target group (or configured notify contact / self-chat if dry-run)
       if (pending.is_dry_run) {
         const controlJid = await this.wa.resolveControlJid(config.notify_phone);
-        await this.wa.sendImage(controlJid, pngBuffer, `[TESTE] ${caption}`);
+        await this.wa.sendImage(controlJid, img.buffer, `[TESTE] ${caption}`, img);
       } else {
-        await this.wa.sendImage(config.target_group_jid!, pngBuffer, caption);
+        await this.wa.sendImage(config.target_group_jid!, img.buffer, caption, img);
       }
 
       // 4. Confirm in configured notify contact / self-chat

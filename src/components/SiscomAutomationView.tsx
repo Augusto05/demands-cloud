@@ -107,6 +107,7 @@ export const SiscomAutomationView: React.FC<SiscomAutomationViewProps> = ({
     const h = new Date().getHours() - 1;
     return Math.max(8, Math.min(17, h));
   });
+  const [inlineAccounts, setInlineAccounts] = useState<Record<number, string>>({});
 
   // Portal credentials state
   const [sinergyUser, setSinergyUser] = useState('');
@@ -661,7 +662,47 @@ export const SiscomAutomationView: React.FC<SiscomAutomationViewProps> = ({
                       </td>
                       <td className="py-3 text-center text-white font-medium">{run.transferencias}</td>
                       <td className="py-3 text-center text-emerald-400 font-medium">
-                        {run.contas_abertas ?? '—'}
+                        {run.status === 'awaiting_accounts' ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              min={0}
+                              max={999}
+                              placeholder="0"
+                              value={inlineAccounts[run.hour_index] ?? ''}
+                              onChange={(e) =>
+                                setInlineAccounts((prev) => ({
+                                  ...prev,
+                                  [run.hour_index]: e.target.value,
+                                }))
+                              }
+                              className="w-14 px-2 py-1 rounded-lg bg-[#161616] border border-amber-500/40 text-xs text-white text-center font-semibold focus:outline-none focus:border-emerald-400"
+                            />
+                            <button
+                              type="button"
+                              disabled={
+                                !workerOnline ||
+                                waStatus !== 'connected' ||
+                                commandBusy !== null ||
+                                (inlineAccounts[run.hour_index] ?? '').trim() === ''
+                              }
+                              onClick={() => {
+                                const val = Number(inlineAccounts[run.hour_index]);
+                                if (!Number.isNaN(val) && val >= 0) {
+                                  handleCommand(
+                                    `reply_accounts:${run.hour_index}:${Math.trunc(val)}`,
+                                    `Enviar ${run.hour_index}h (${Math.trunc(val)} contas)`
+                                  );
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-neutral-950 text-[11px] font-bold disabled:opacity-40 cursor-pointer"
+                            >
+                              Enviar
+                            </button>
+                          </div>
+                        ) : (
+                          run.contas_abertas ?? '—'
+                        )}
                       </td>
                       <td className="py-3 text-center text-rose-400 font-medium">{run.abandonos}</td>
                       <td className="py-3 text-right text-neutral-400 max-w-[220px] truncate">

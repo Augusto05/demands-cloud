@@ -285,6 +285,65 @@ export class SiscomHxHOrchestrator {
   }
 
   /**
+   * Allows completing a specific awaiting_accounts hour directly from the Demands web UI
+   * (e.g., command `reply_accounts:13:2`), bypassing WhatsApp reply delivery issues.
+   */
+  public async submitManualAccounts(hourIndex: number, contasAbertas: number): Promise<void> {
+    const { dateStr } = getNowInTimezone();
+    const run = await getRunByDateAndHour(dateStr, hourIndex);
+    if (!run) {
+      console.warn(`[orchestrator] Nenhuma execução encontrada para ${dateStr} (${hourIndex}h).`);
+      return;
+    }
+    const config = await getAutomationConfig();
+    if (!run.is_dry_run && !config.target_group_jid) {
+      throw new Error('Nenhum grupo de destino selecionado no Demands.');
+    }
+
+    await upsertAutomationRun({
+      record_date: run.record_date,
+      hour_index: run.hour_index,
+      status: 'sending',
+      contas_abertas: contasAbertas,
+      answered_at: new Date().toISOString(),
+    });
+
+    const updatedHourlyData = await syncHourlyToSiscomDashboard({
+      userKey: config.user_key,
+      recordDate: run.record_date,
+      hourIndex: run.hour_index,
+      transferencias: run.transferencias,
+      abandonos: run.abandonos,
+      contasAbertas,
+    });
+
+    const img = await generateHourlyCardPng(updatedHourlyData);
+    const caption = `SISCOM - ${run.hour_index}h (${formatBrDate(run.record_date)})`;
+
+    if (run.is_dry_run) {
+      const controlJid = await this.wa.resolveControlJid(config.notify_phone);
+      await this.wa.sendImage(controlJid, img.buffer, `[TESTE] ${caption}`, img);
+    } else {
+      await this.wa.sendImage(config.target_group_jid!, img.buffer, caption, img);
+    }
+
+    const dryPrefix = run.is_dry_run ? '[TESTE] ' : '';
+    await this.wa
+      .sendControlMessage(`${dryPrefix}Hora a hora Siscom enviado (${run.hour_index}h)`, config.notify_phone)
+      .catch(() => {});
+
+    await upsertAutomationRun({
+      record_date: run.record_date,
+      hour_index: run.hour_index,
+      status: 'sent',
+      contas_abertas: contasAbertas,
+      sent_at: new Date().toISOString(),
+      error_message: null,
+    });
+    console.log(`[orchestrator] HxH ${run.hour_index}h enviado via painel Demands (contas=${contasAbertas})!`);
+  }
+
+  /**
    * Sends a gentle reminder if an awaiting run has not been answered after reminder_minutes.
    */
   public async checkPendingReminder(): Promise<void> {

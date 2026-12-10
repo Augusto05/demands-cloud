@@ -257,7 +257,10 @@ export class WhatsAppManager {
       sock.ev.on('messages.upsert', async ({ messages, type }) => {
         if (type !== 'notify') return;
         const selfJid = normalizePhoneJid(sock.user?.id);
-        const selfLid = normalizePhoneJid((sock.user as { lid?: string } | undefined)?.lid);
+        const selfLid = normalizePhoneJid(
+          (sock.user as { lid?: string } | undefined)?.lid ||
+            (sock.authState?.creds?.me as { lid?: string } | undefined)?.lid
+        );
 
         for (const msg of messages) {
           const msgId = msg.key.id;
@@ -301,12 +304,26 @@ export class WhatsAppManager {
             msg.message?.ephemeralMessage?.message?.extendedTextMessage?.contextInfo?.stanzaId;
           const isReplyToBot = Boolean(quotedId && this.sentBotMessageIds.has(quotedId));
 
-          if (!isSelfChat && !isAllowedByJid && !isAllowedByLast8 && !isSamePromptChat && !isReplyToBot) {
-            continue;
-          }
-
           const text = extractMessageText(msg);
           if (!text) continue;
+
+          // Safe fallback for WhatsApp Web/Desktop self-chat delivered as @lid when creds.me.lid is absent:
+          // only accepts messages sent by the user themselves (fromMe=true) that are strictly a 1-2 digit number
+          const isSelfLidNumericReply =
+            Boolean(msg.key.fromMe) &&
+            remoteJid.endsWith('@lid') &&
+            /^\d{1,2}$/.test(text);
+
+          if (
+            !isSelfChat &&
+            !isAllowedByJid &&
+            !isAllowedByLast8 &&
+            !isSamePromptChat &&
+            !isReplyToBot &&
+            !isSelfLidNumericReply
+          ) {
+            continue;
+          }
 
           console.log(
             `[whatsapp] Mensagem de controle recebida (jid=${remoteJid}, alt=${remoteJidAlt || '-'}, fromMe=${Boolean(msg.key.fromMe)}): "${text}"`

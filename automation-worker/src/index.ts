@@ -124,6 +124,13 @@ async function processPendingCommand(): Promise<void> {
     if (!Number.isNaN(hour)) {
       await orchestrator.runHourlyCollection(hour, { force: true, dryRun: true });
     }
+  } else if (cmd.startsWith('reply_accounts:')) {
+    const [, hourStr, contasStr] = cmd.split(':');
+    const hour = Number(hourStr);
+    const contas = Number(contasStr);
+    if (!Number.isNaN(hour) && !Number.isNaN(contas) && contas >= 0) {
+      await orchestrator.submitManualAccounts(hour, contas);
+    }
   } else if (cmd === 'trigger_now') {
     const now = getNowInTimezone();
     const prevHour = Math.max(8, Math.min(17, now.hour - 1));

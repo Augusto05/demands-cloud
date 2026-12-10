@@ -28,15 +28,25 @@ function normalizePhoneJid(jid: string | undefined | null): string {
 }
 
 function extractMessageText(msg: WAMessage): string {
-  const m = msg.message;
-  if (!m) return '';
-  return (
-    m.conversation ||
-    m.extendedTextMessage?.text ||
-    m.ephemeralMessage?.message?.conversation ||
-    m.ephemeralMessage?.message?.extendedTextMessage?.text ||
-    ''
-  ).trim();
+  // Unwrap nested Baileys message containers (deviceSentMessage, ephemeralMessage, viewOnce, edited)
+  let current: proto.IMessage | null | undefined = msg.message;
+  for (let depth = 0; depth < 5 && current; depth++) {
+    if (current.deviceSentMessage?.message) {
+      current = current.deviceSentMessage.message;
+    } else if (current.ephemeralMessage?.message) {
+      current = current.ephemeralMessage.message;
+    } else if (current.viewOnceMessage?.message) {
+      current = current.viewOnceMessage.message;
+    } else if (current.viewOnceMessageV2?.message) {
+      current = current.viewOnceMessageV2.message;
+    } else if (current.editedMessage?.message) {
+      current = current.editedMessage.message;
+    } else {
+      break;
+    }
+  }
+  if (!current) return '';
+  return (current.conversation || current.extendedTextMessage?.text || '').trim();
 }
 
 export class WhatsAppManager {
@@ -49,6 +59,7 @@ export class WhatsAppManager {
   private allowedControlJids = new Set<string>();
   private allowedControlLast8 = new Set<string>();
   private lastNotifyPhone: string | null = null;
+  private lastPromptRemoteJid: string | null = null;
   private phoneToJidCache = new Map<string, string>();
 
   public onControlMessage(handler: (text: string, fromJid: string) => Promise<void>): void {
@@ -265,29 +276,32 @@ export class WhatsAppManager {
           );
           const candidateJids = [remoteJid, remoteJidAlt].filter(Boolean);
 
-          const isSelfChat = candidateJids.some(
-            (jid) => jid === selfJid || (Boolean(selfLid) && jid === selfLid)
-          );
+          const selfDigits = selfJid.split('@')[0]?.replace(/\D/g, '') || '';
+          const selfLast8 = selfDigits.length >= 8 ? selfDigits.slice(-8) : '';
+
+          const isSelfChat = candidateJids.some((jid) => {
+            if (jid === selfJid || (Boolean(selfLid) && jid === selfLid)) return true;
+            const digits = jid.split('@')[0]?.replace(/\D/g, '') || '';
+            return Boolean(selfLast8) && digits.length >= 8 && digits.slice(-8) === selfLast8;
+          });
 
           const isAllowedByJid = candidateJids.some((jid) => this.allowedControlJids.has(jid));
           const isAllowedByLast8 = candidateJids.some((jid) => {
             const digits = jid.split('@')[0]?.replace(/\D/g, '') || '';
             return digits.length >= 8 && this.allowedControlLast8.has(digits.slice(-8));
           });
+          const isSamePromptChat = Boolean(
+            this.lastPromptRemoteJid && candidateJids.includes(this.lastPromptRemoteJid)
+          );
 
           // Check if user replied directly (quoted) to one of the bot's messages
           const quotedId =
             msg.message?.extendedTextMessage?.contextInfo?.stanzaId ||
+            msg.message?.deviceSentMessage?.message?.extendedTextMessage?.contextInfo?.stanzaId ||
             msg.message?.ephemeralMessage?.message?.extendedTextMessage?.contextInfo?.stanzaId;
           const isReplyToBot = Boolean(quotedId && this.sentBotMessageIds.has(quotedId));
 
-          // WhatsApp LID fallback: when a custom contact replies via @lid without remoteJidAlt
-          const isLidPrivateReply =
-            Boolean(this.lastNotifyPhone) &&
-            remoteJid.endsWith('@lid') &&
-            !msg.key.fromMe;
-
-          if (!isSelfChat && !isAllowedByJid && !isAllowedByLast8 && !isReplyToBot && !isLidPrivateReply) {
+          if (!isSelfChat && !isAllowedByJid && !isAllowedByLast8 && !isSamePromptChat && !isReplyToBot) {
             continue;
           }
 
@@ -384,6 +398,7 @@ export class WhatsAppManager {
     }
     const targetJid = await this.resolveControlJid(notifyPhone);
     const sent = await this.sock.sendMessage(targetJid, { text });
+    this.lastPromptRemoteJid = normalizePhoneJid(sent?.key?.remoteJid || targetJid);
     this.trackBotMessage(sent);
   }
 

@@ -757,6 +757,7 @@ export const SiscomDashboardView: React.FC = () => {
         avgConversao: 0,
         avgAbandonos: 0,
         avgPausaSec: 0,
+        pauseHighlightThreshold: 1200,
         bestConvHour: null as SiscomHourlyItem | null,
         bestContasHour: null as SiscomHourlyItem | null,
         peakLeadsHour: null as SiscomHourlyItem | null,
@@ -776,6 +777,7 @@ export const SiscomDashboardView: React.FC = () => {
       pauseValues.length > 0
         ? Math.round(pauseValues.reduce((a, b) => a + b, 0) / pauseValues.length)
         : 0;
+    const pauseHighlightThreshold = pauseValues.length > 1 ? avgPausaSec : 1200;
     const maxHourlyTransf = Math.max(1, ...displayedHourlyData.map(h => getHourlyTransf(h)));
 
     let bestConvHour: SiscomHourlyItem | null = null;
@@ -811,6 +813,7 @@ export const SiscomDashboardView: React.FC = () => {
       avgConversao,
       avgAbandonos,
       avgPausaSec,
+      pauseHighlightThreshold,
       bestConvHour,
       bestContasHour,
       peakLeadsHour: peakTransfHour,
@@ -1233,12 +1236,23 @@ export const SiscomDashboardView: React.FC = () => {
         ctx.textAlign = 'center';
         ctx.fillText(abandText, col6Center, rowMid);
 
-        // Pausa
+        // Pausa Pill (Desktop)
         const pausaSec = item.tempoMedioPausa || 0;
-        ctx.font = '700 12px Inter, system-ui, sans-serif';
-        ctx.fillStyle = pausaSec > 0 ? '#FBBF24' : '#737373';
+        const pausaText = formatPauseDuration(pausaSec);
+        ctx.font = '800 12px Inter, system-ui, sans-serif';
+        const ptw = ctx.measureText(pausaText).width;
+        const ppillW = ptw + 14;
+        const ppillH = 20;
+        if (pausaSec > 0 && pausaSec >= hourlyStats.pauseHighlightThreshold) {
+          roundRect(col7Center - ppillW / 2, rowMid - ppillH / 2, ppillW, ppillH, 5);
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.18)';
+          ctx.fill();
+          ctx.fillStyle = '#FBBF24';
+        } else {
+          ctx.fillStyle = pausaSec > 0 ? '#E2E8F0' : '#737373';
+        }
         ctx.textAlign = 'center';
-        ctx.fillText(formatPauseDuration(pausaSec), col7Center, rowMid);
+        ctx.fillText(pausaText, col7Center, rowMid);
 
         curRowTop += hourlyRowH;
         ctx.strokeStyle = '#242424';
@@ -1283,7 +1297,7 @@ export const SiscomDashboardView: React.FC = () => {
       ctx.fillText(`${hourlyStats.avgAbandonos.toFixed(1).replace('.', ',')}%`, col6Center, totaisMid);
 
       ctx.font = '800 12px Inter, system-ui, sans-serif';
-      ctx.fillStyle = hourlyStats.avgPausaSec > 0 ? '#FBBF24' : '#737373';
+      ctx.fillStyle = hourlyStats.avgPausaSec > 0 ? '#FFFFFF' : '#737373';
       ctx.fillText(formatPauseDuration(hourlyStats.avgPausaSec), col7Center, totaisMid);
 
       ctx.textBaseline = 'alphabetic';
@@ -1877,12 +1891,23 @@ export const SiscomDashboardView: React.FC = () => {
         ctx.textAlign = 'center';
         ctx.fillText(abandText, col6Center, rowMid);
 
-        // Pausa
+        // Pausa Pill (Desktop)
         const pausaSec = item.tempoMedioPausa || 0;
-        ctx.font = '700 12px Inter, system-ui, sans-serif';
-        ctx.fillStyle = pausaSec > 0 ? '#FBBF24' : '#737373';
+        const pausaText = formatPauseDuration(pausaSec);
+        ctx.font = '800 12px Inter, system-ui, sans-serif';
+        const ptw = ctx.measureText(pausaText).width;
+        const ppillW = ptw + 14;
+        const ppillH = 20;
+        if (pausaSec > 0 && pausaSec >= hourlyStats.pauseHighlightThreshold) {
+          roundRect(col7Center - ppillW / 2, rowMid - ppillH / 2, ppillW, ppillH, 5);
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.18)';
+          ctx.fill();
+          ctx.fillStyle = '#FBBF24';
+        } else {
+          ctx.fillStyle = pausaSec > 0 ? '#E2E8F0' : '#737373';
+        }
         ctx.textAlign = 'center';
-        ctx.fillText(formatPauseDuration(pausaSec), col7Center, rowMid);
+        ctx.fillText(pausaText, col7Center, rowMid);
 
         curRowTop += hourlyRowH;
         ctx.strokeStyle = '#242424';
@@ -1927,7 +1952,7 @@ export const SiscomDashboardView: React.FC = () => {
       ctx.fillText(`${hourlyStats.avgAbandonos.toFixed(1).replace('.', ',')}%`, col6Center, totaisMid);
 
       ctx.font = '800 12px Inter, system-ui, sans-serif';
-      ctx.fillStyle = hourlyStats.avgPausaSec > 0 ? '#FBBF24' : '#737373';
+      ctx.fillStyle = hourlyStats.avgPausaSec > 0 ? '#FFFFFF' : '#737373';
       ctx.fillText(formatPauseDuration(hourlyStats.avgPausaSec), col7Center, totaisMid);
 
       ctx.textBaseline = 'alphabetic';
@@ -3419,13 +3444,17 @@ export const SiscomDashboardView: React.FC = () => {
                                   {aband.toFixed(1).replace('.', ',')}%
                                 </span>
                               </td>
-                              <td className="py-3 px-3.5 text-center font-bold tracking-tight align-middle">
+                              <td className="py-3 px-3.5 text-center align-middle">
                                 <span
-                                  className={
-                                    (item.tempoMedioPausa || 0) > 0
-                                      ? 'text-amber-400'
+                                  className={`inline-block font-black px-2.5 py-1 rounded-md ${
+                                    (item.tempoMedioPausa || 0) > 0 &&
+                                    (item.tempoMedioPausa || 0) >=
+                                      hourlyStats.pauseHighlightThreshold
+                                      ? 'bg-amber-500/15 text-amber-400'
+                                      : (item.tempoMedioPausa || 0) > 0
+                                      ? 'text-slate-200'
                                       : 'text-slate-500'
-                                  }
+                                  }`}
                                 >
                                   {formatPauseDuration(item.tempoMedioPausa)}
                                 </span>
@@ -3454,7 +3483,7 @@ export const SiscomDashboardView: React.FC = () => {
                           <td className="py-3 px-3.5 text-center text-white font-black align-middle">
                             {hourlyStats.avgAbandonos.toFixed(1).replace('.', ',')}%
                           </td>
-                          <td className="py-3 px-3.5 text-center text-amber-400 font-black align-middle">
+                          <td className="py-3 px-3.5 text-center text-white font-black align-middle">
                             {formatPauseDuration(hourlyStats.avgPausaSec)}
                           </td>
                         </tr>

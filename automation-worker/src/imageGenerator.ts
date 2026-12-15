@@ -79,6 +79,7 @@ export async function generateHourlyCardPng(
     pauseValues.length > 0
       ? Math.round(pauseValues.reduce((a, b) => a + b, 0) / pauseValues.length)
       : 0;
+  const pauseHighlightThreshold = pauseValues.length > 1 ? avgPausaSec : 1200;
 
   const outerPad = 12;
   const innerW = 596;
@@ -169,7 +170,9 @@ export async function generateHourlyCardPng(
 
     const pausaSec = item.tempoMedioPausa || 0;
     const pausaStr = escapeXml(formatPauseDuration(pausaSec));
-    const pausaColor = pausaSec > 0 ? '#FBBF24' : '#737373';
+    const pausaHighlight = pausaSec > 0 && pausaSec >= pauseHighlightThreshold;
+    const pausaColor = pausaHighlight ? '#FBBF24' : pausaSec > 0 ? '#E2E8F0' : '#737373';
+    const pausaPillW = Math.max(58, pausaStr.length * 7.8 + 14);
 
     parts.push(
       `<text x="${col1X}" y="${textY}" fill="#E5E5E5" font-family="Inter" font-size="13" font-weight="700" text-anchor="start">${hourStr}</text>`
@@ -203,8 +206,13 @@ export async function generateHourlyCardPng(
       `<text x="${col6Center}" y="${rowMidY + 4}" fill="${abandColor}" font-family="Inter" font-size="12" font-weight="800" text-anchor="middle">${escapeXml(abandText)}</text>`
     );
 
+    if (pausaHighlight) {
+      parts.push(
+        `<rect x="${col7Center - pausaPillW / 2}" y="${rowMidY - 10}" width="${pausaPillW}" height="20" rx="5" ry="5" fill="#F59E0B" fill-opacity="0.18"/>`
+      );
+    }
     parts.push(
-      `<text x="${col7Center}" y="${textY}" fill="${pausaColor}" font-family="Inter" font-size="12" font-weight="700" text-anchor="middle">${pausaStr}</text>`
+      `<text x="${col7Center}" y="${rowMidY + 4}" fill="${pausaColor}" font-family="Inter" font-size="12" font-weight="800" text-anchor="middle">${pausaStr}</text>`
     );
 
     curRowTop += rowH;
@@ -237,7 +245,7 @@ export async function generateHourlyCardPng(
     `<text x="${col6Center}" y="${totaisY}" fill="#FFFFFF" font-family="Inter" font-size="13" font-weight="800" text-anchor="middle">${escapeXml(`${avgAbandonos.toFixed(1).replace('.', ',')}%`)}</text>`
   );
   parts.push(
-    `<text x="${col7Center}" y="${totaisY}" fill="${avgPausaSec > 0 ? '#FBBF24' : '#737373'}" font-family="Inter" font-size="12" font-weight="800" text-anchor="middle">${escapeXml(formatPauseDuration(avgPausaSec))}</text>`
+    `<text x="${col7Center}" y="${totaisY}" fill="${avgPausaSec > 0 ? '#FFFFFF' : '#737373'}" font-family="Inter" font-size="12" font-weight="800" text-anchor="middle">${escapeXml(formatPauseDuration(avgPausaSec))}</text>`
   );
   parts.push(`</svg>`);
 

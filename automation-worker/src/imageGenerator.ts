@@ -33,6 +33,14 @@ function escapeXml(str: string): string {
   return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+function formatPauseDuration(seconds?: number | null): string {
+  if (!seconds || seconds <= 0) return '—';
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.round(seconds % 60);
+  if (mins === 0) return `${secs}s`;
+  return `${mins}m${String(secs).padStart(2, '0')}s`;
+}
+
 export interface GeneratedHourlyImage {
   buffer: Buffer;
   width: number;
@@ -51,7 +59,11 @@ export async function generateHourlyCardPng(
   const interFont = await ensureWasmInitialized();
 
   const rows = hourlyData.filter(
-    (it) => getHourlyTransf(it) > 0 || it.contasAbertas > 0 || (it.abandonos || 0) > 0
+    (it) =>
+      getHourlyTransf(it) > 0 ||
+      it.contasAbertas > 0 ||
+      (it.abandonos || 0) > 0 ||
+      (it.tempoMedioPausa || 0) > 0
   );
   const displayRows = rows.length > 0 ? rows : hourlyData;
 
@@ -60,9 +72,16 @@ export async function generateHourlyCardPng(
   const totalAbandonos = displayRows.reduce((acc, it) => acc + (it.abandonos || 0), 0);
   const avgConversao = totalTransferencias > 0 ? (totalContas / totalTransferencias) * 100 : 0;
   const avgAbandonos = totalTransferencias > 0 ? (totalAbandonos / totalTransferencias) * 100 : 0;
+  const pauseValues = displayRows
+    .map((it) => it.tempoMedioPausa || 0)
+    .filter((v) => v > 0);
+  const avgPausaSec =
+    pauseValues.length > 0
+      ? Math.round(pauseValues.reduce((a, b) => a + b, 0) / pauseValues.length)
+      : 0;
 
   const outerPad = 12;
-  const innerW = 516;
+  const innerW = 596;
   const width = innerW + outerPad * 2;
 
   const titleH = 38;
@@ -76,11 +95,12 @@ export async function generateHourlyCardPng(
   const boxX = outerPad;
   const boxY = outerPad;
   const col1X = boxX + 18;
-  const col2Center = boxX + 108;
-  const col3Center = boxX + 200;
-  const col4Center = boxX + 292;
-  const col5Center = boxX + 384;
-  const col6Center = boxX + 476;
+  const col2Center = boxX + 106;
+  const col3Center = boxX + 188;
+  const col4Center = boxX + 272;
+  const col5Center = boxX + 356;
+  const col6Center = boxX + 440;
+  const col7Center = boxX + 536;
   const rightEdge = boxX + innerW - 18;
 
   const headerTop = boxY + titleH;
@@ -114,6 +134,7 @@ export async function generateHourlyCardPng(
       `<text x="${col4Center}" y="${headerMid}" text-anchor="middle">% CONV.</text>` +
       `<text x="${col5Center}" y="${headerMid}" text-anchor="middle">ABAND.</text>` +
       `<text x="${col6Center}" y="${headerMid}" text-anchor="middle">% ABAND.</text>` +
+      `<text x="${col7Center}" y="${headerMid}" text-anchor="middle">PAUSA</text>` +
       `</g>`
   );
 
@@ -145,6 +166,10 @@ export async function generateHourlyCardPng(
     const abandText = `${aband.toFixed(1).replace('.', ',')}%`;
     const abandColor = aband > 0 ? '#FB7185' : '#737373';
     const abandPillW = Math.max(46, abandText.length * 8 + 14);
+
+    const pausaSec = item.tempoMedioPausa || 0;
+    const pausaStr = escapeXml(formatPauseDuration(pausaSec));
+    const pausaColor = pausaSec > 0 ? '#FBBF24' : '#737373';
 
     parts.push(
       `<text x="${col1X}" y="${textY}" fill="#E5E5E5" font-family="Inter" font-size="13" font-weight="700" text-anchor="start">${hourStr}</text>`
@@ -178,6 +203,10 @@ export async function generateHourlyCardPng(
       `<text x="${col6Center}" y="${rowMidY + 4}" fill="${abandColor}" font-family="Inter" font-size="12" font-weight="800" text-anchor="middle">${escapeXml(abandText)}</text>`
     );
 
+    parts.push(
+      `<text x="${col7Center}" y="${textY}" fill="${pausaColor}" font-family="Inter" font-size="12" font-weight="700" text-anchor="middle">${pausaStr}</text>`
+    );
+
     curRowTop += rowH;
     parts.push(
       `<line x1="${col1X}" y1="${curRowTop}" x2="${rightEdge}" y2="${curRowTop}" stroke="#242424" stroke-width="1"/>`
@@ -206,6 +235,9 @@ export async function generateHourlyCardPng(
   );
   parts.push(
     `<text x="${col6Center}" y="${totaisY}" fill="#FFFFFF" font-family="Inter" font-size="13" font-weight="800" text-anchor="middle">${escapeXml(`${avgAbandonos.toFixed(1).replace('.', ',')}%`)}</text>`
+  );
+  parts.push(
+    `<text x="${col7Center}" y="${totaisY}" fill="${avgPausaSec > 0 ? '#FBBF24' : '#737373'}" font-family="Inter" font-size="12" font-weight="800" text-anchor="middle">${escapeXml(formatPauseDuration(avgPausaSec))}</text>`
   );
   parts.push(`</svg>`);
 

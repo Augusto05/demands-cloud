@@ -164,6 +164,15 @@ export const SiscomDashboardView: React.FC = () => {
     return label;
   };
 
+  // Helper to format average pause time (seconds -> "16m10s" or "—")
+  const formatPauseDuration = (seconds?: number | null): string => {
+    if (!seconds || seconds <= 0) return '—';
+    const mins = Math.floor(seconds / 60);
+    const secs = Math.round(seconds % 60);
+    if (mins === 0) return `${secs}s`;
+    return `${mins}m${String(secs).padStart(2, '0')}s`;
+  };
+
   // Default hour label generator (e.g. 8h, 9h, 10h)
   const getDefaultHourLabel = (index: number, startHour = 8): string => {
     const start = (startHour + index) % 24;
@@ -671,6 +680,7 @@ export const SiscomDashboardView: React.FC = () => {
           transferencias: transf,
           leadsIndicados: transf,
           abandonos: h.abandonos || 0,
+          tempoMedioPausa: h.tempoMedioPausa || 0,
           hourLabel: formatHourDisplay(h.hourLabel)
         };
       });
@@ -679,7 +689,15 @@ export const SiscomDashboardView: React.FC = () => {
     // Multi-day filter: aggregate by hour slot across matching records in period
     const aggregationMap: Record<
       string,
-      { hourLabel: string; transferencias: number; contasAbertas: number; abandonos: number; order: number }
+      {
+        hourLabel: string;
+        transferencias: number;
+        contasAbertas: number;
+        abandonos: number;
+        pausaSum: number;
+        pausaCount: number;
+        order: number;
+      }
     > = {};
     const matchingRecords = Object.values(effectiveRecordsMap).filter(
       r => r.date >= activeRange.start && r.date <= activeRange.end && !isWeekend(r.date)
@@ -697,12 +715,18 @@ export const SiscomDashboardView: React.FC = () => {
               transferencias: 0,
               contasAbertas: 0,
               abandonos: 0,
+              pausaSum: 0,
+              pausaCount: 0,
               order: item.hourIndex ?? 0
             };
           }
           aggregationMap[key].transferencias += getHourlyTransf(item);
           aggregationMap[key].contasAbertas += item.contasAbertas || 0;
           aggregationMap[key].abandonos += item.abandonos || 0;
+          if (item.tempoMedioPausa && item.tempoMedioPausa > 0) {
+            aggregationMap[key].pausaSum += item.tempoMedioPausa;
+            aggregationMap[key].pausaCount += 1;
+          }
         });
       }
     });
@@ -715,7 +739,9 @@ export const SiscomDashboardView: React.FC = () => {
         transferencias: item.transferencias,
         leadsIndicados: item.transferencias,
         contasAbertas: item.contasAbertas,
-        abandonos: item.abandonos
+        abandonos: item.abandonos,
+        tempoMedioPausa:
+          item.pausaCount > 0 ? Math.round(item.pausaSum / item.pausaCount) : 0
       }));
   }, [activeRange, effectiveRecordsMap]);
 
@@ -730,6 +756,7 @@ export const SiscomDashboardView: React.FC = () => {
         totalAbandonos: 0,
         avgConversao: 0,
         avgAbandonos: 0,
+        avgPausaSec: 0,
         bestConvHour: null as SiscomHourlyItem | null,
         bestContasHour: null as SiscomHourlyItem | null,
         peakLeadsHour: null as SiscomHourlyItem | null,
@@ -742,6 +769,13 @@ export const SiscomDashboardView: React.FC = () => {
     const totalAbandonos = displayedHourlyData.reduce((acc, h) => acc + (h.abandonos || 0), 0);
     const avgConversao = totalTransferencias > 0 ? (totalContas / totalTransferencias) * 100 : 0;
     const avgAbandonos = totalTransferencias > 0 ? (totalAbandonos / totalTransferencias) * 100 : 0;
+    const pauseValues = displayedHourlyData
+      .map(h => h.tempoMedioPausa || 0)
+      .filter(v => v > 0);
+    const avgPausaSec =
+      pauseValues.length > 0
+        ? Math.round(pauseValues.reduce((a, b) => a + b, 0) / pauseValues.length)
+        : 0;
     const maxHourlyTransf = Math.max(1, ...displayedHourlyData.map(h => getHourlyTransf(h)));
 
     let bestConvHour: SiscomHourlyItem | null = null;
@@ -776,6 +810,7 @@ export const SiscomDashboardView: React.FC = () => {
       totalAbandonos,
       avgConversao,
       avgAbandonos,
+      avgPausaSec,
       bestConvHour,
       bestContasHour,
       peakLeadsHour: peakTransfHour,
@@ -1101,11 +1136,12 @@ export const SiscomDashboardView: React.FC = () => {
       ctx.stroke();
 
       const col1X = padX + 22;
-      const col2Center = padX + 166;
-      const col3Center = padX + 316;
-      const col4Center = padX + 466;
-      const col5Center = padX + 616;
-      const col6Center = padX + 766;
+      const col2Center = padX + 146;
+      const col3Center = padX + 270;
+      const col4Center = padX + 394;
+      const col5Center = padX + 518;
+      const col6Center = padX + 642;
+      const col7Center = padX + 780;
       const rightEdge = padX + totalInnerW - 22;
 
       const headerTop = hourlyBoxY + 38;
@@ -1123,6 +1159,7 @@ export const SiscomDashboardView: React.FC = () => {
       ctx.fillText('% CONVERSÃO', col4Center, headerMid);
       ctx.fillText('ABANDONOS', col5Center, headerMid);
       ctx.fillText('% ABANDONOS', col6Center, headerMid);
+      ctx.fillText('PAUSA', col7Center, headerMid);
 
       let curRowTop = headerTop + headerH;
       ctx.strokeStyle = '#282828';
@@ -1196,6 +1233,13 @@ export const SiscomDashboardView: React.FC = () => {
         ctx.textAlign = 'center';
         ctx.fillText(abandText, col6Center, rowMid);
 
+        // Pausa
+        const pausaSec = item.tempoMedioPausa || 0;
+        ctx.font = '700 12px Inter, system-ui, sans-serif';
+        ctx.fillStyle = pausaSec > 0 ? '#FBBF24' : '#737373';
+        ctx.textAlign = 'center';
+        ctx.fillText(formatPauseDuration(pausaSec), col7Center, rowMid);
+
         curRowTop += hourlyRowH;
         ctx.strokeStyle = '#242424';
         ctx.lineWidth = 1;
@@ -1237,6 +1281,10 @@ export const SiscomDashboardView: React.FC = () => {
 
       ctx.fillStyle = '#FFFFFF';
       ctx.fillText(`${hourlyStats.avgAbandonos.toFixed(1).replace('.', ',')}%`, col6Center, totaisMid);
+
+      ctx.font = '800 12px Inter, system-ui, sans-serif';
+      ctx.fillStyle = hourlyStats.avgPausaSec > 0 ? '#FBBF24' : '#737373';
+      ctx.fillText(formatPauseDuration(hourlyStats.avgPausaSec), col7Center, totaisMid);
 
       ctx.textBaseline = 'alphabetic';
       ctx.textAlign = 'left';
@@ -1730,14 +1778,15 @@ export const SiscomDashboardView: React.FC = () => {
       ctx.lineTo(padX + innerW - 18, hourlyBoxY + 36);
       ctx.stroke();
 
-      // 6 Columns: Horário, Leads, Contas, % Conv, Abandonos, % Aband
-      const col1X = padX + 18;
-      const col2Center = padX + 108;
-      const col3Center = padX + 200;
-      const col4Center = padX + 292;
-      const col5Center = padX + 384;
-      const col6Center = padX + 476;
-      const rightEdge = padX + innerW - 18;
+      // 7 Columns: Horário, Transf, Contas, % Conv, Abandonos, % Aband, Pausa
+      const col1X = padX + 16;
+      const col2Center = padX + 94;
+      const col3Center = padX + 168;
+      const col4Center = padX + 244;
+      const col5Center = padX + 320;
+      const col6Center = padX + 396;
+      const col7Center = padX + 482;
+      const rightEdge = padX + innerW - 16;
 
       const headerTop = hourlyBoxY + 36;
       const headerH = 28;
@@ -1754,6 +1803,7 @@ export const SiscomDashboardView: React.FC = () => {
       ctx.fillText('% CONV.', col4Center, headerMid);
       ctx.fillText('ABAND.', col5Center, headerMid);
       ctx.fillText('% ABAND.', col6Center, headerMid);
+      ctx.fillText('PAUSA', col7Center, headerMid);
 
       let curRowTop = headerTop + headerH;
       ctx.strokeStyle = '#282828';
@@ -1827,6 +1877,13 @@ export const SiscomDashboardView: React.FC = () => {
         ctx.textAlign = 'center';
         ctx.fillText(abandText, col6Center, rowMid);
 
+        // Pausa
+        const pausaSec = item.tempoMedioPausa || 0;
+        ctx.font = '700 12px Inter, system-ui, sans-serif';
+        ctx.fillStyle = pausaSec > 0 ? '#FBBF24' : '#737373';
+        ctx.textAlign = 'center';
+        ctx.fillText(formatPauseDuration(pausaSec), col7Center, rowMid);
+
         curRowTop += hourlyRowH;
         ctx.strokeStyle = '#242424';
         ctx.lineWidth = 1;
@@ -1868,6 +1925,10 @@ export const SiscomDashboardView: React.FC = () => {
 
       ctx.fillStyle = '#FFFFFF';
       ctx.fillText(`${hourlyStats.avgAbandonos.toFixed(1).replace('.', ',')}%`, col6Center, totaisMid);
+
+      ctx.font = '800 12px Inter, system-ui, sans-serif';
+      ctx.fillStyle = hourlyStats.avgPausaSec > 0 ? '#FBBF24' : '#737373';
+      ctx.fillText(formatPauseDuration(hourlyStats.avgPausaSec), col7Center, totaisMid);
 
       ctx.textBaseline = 'alphabetic';
       ctx.textAlign = 'left';
@@ -3279,12 +3340,13 @@ export const SiscomDashboardView: React.FC = () => {
                     <table className="w-full text-left text-xs border-collapse table-fixed">
                       <thead>
                         <tr className="border-b border-[#282828] bg-[#141414] text-slate-400 text-[11px] font-bold uppercase tracking-wider">
-                          <th className="py-3 px-3.5 w-[18%]">Horário</th>
-                          <th className="py-3 px-3.5 text-center w-[16%]">Transferências</th>
-                          <th className="py-3 px-3.5 text-center w-[16%]">Contas Abertas</th>
-                          <th className="py-3 px-3.5 text-center w-[16%]">% Conversão</th>
-                          <th className="py-3 px-3.5 text-center w-[16%]">Abandonos</th>
-                          <th className="py-3 px-3.5 text-center w-[18%]">% Abandonos</th>
+                          <th className="py-3 px-3.5 w-[13%]">Horário</th>
+                          <th className="py-3 px-3.5 text-center w-[15%]">Transferências</th>
+                          <th className="py-3 px-3.5 text-center w-[15%]">Contas Abertas</th>
+                          <th className="py-3 px-3.5 text-center w-[14%]">% Conversão</th>
+                          <th className="py-3 px-3.5 text-center w-[14%]">Abandonos</th>
+                          <th className="py-3 px-3.5 text-center w-[15%]">% Abandonos</th>
+                          <th className="py-3 px-3.5 text-center w-[14%]">Pausa</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#242424]">
@@ -3357,6 +3419,17 @@ export const SiscomDashboardView: React.FC = () => {
                                   {aband.toFixed(1).replace('.', ',')}%
                                 </span>
                               </td>
+                              <td className="py-3 px-3.5 text-center font-bold tracking-tight align-middle">
+                                <span
+                                  className={
+                                    (item.tempoMedioPausa || 0) > 0
+                                      ? 'text-amber-400'
+                                      : 'text-slate-500'
+                                  }
+                                >
+                                  {formatPauseDuration(item.tempoMedioPausa)}
+                                </span>
+                              </td>
                             </tr>
                           );
                         })}
@@ -3380,6 +3453,9 @@ export const SiscomDashboardView: React.FC = () => {
                           </td>
                           <td className="py-3 px-3.5 text-center text-white font-black align-middle">
                             {hourlyStats.avgAbandonos.toFixed(1).replace('.', ',')}%
+                          </td>
+                          <td className="py-3 px-3.5 text-center text-amber-400 font-black align-middle">
+                            {formatPauseDuration(hourlyStats.avgPausaSec)}
                           </td>
                         </tr>
                       </tfoot>

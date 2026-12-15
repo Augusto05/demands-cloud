@@ -54,6 +54,7 @@ export interface SiscomAutomationRun {
   transferencias: number;
   abandonos: number;
   contas_abertas: number | null;
+  tempo_medio_pausa?: number | null;
   is_dry_run: boolean;
   error_message: string | null;
   prompted_at: string | null;

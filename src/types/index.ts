@@ -246,6 +246,7 @@ export interface SiscomHourlyItem {
   leadsIndicados?: number; // Compatibilidade com registros anteriores
   contasAbertas: number;
   abandonos?: number;
+  tempoMedioPausa?: number; // Tempo médio de pausa por operador ativo na hora (em segundos)
 }
 
 export interface SiscomDailyRecord {

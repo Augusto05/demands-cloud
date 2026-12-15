@@ -50,6 +50,7 @@ export interface AutomationRun {
   status: 'scraping' | 'awaiting_accounts' | 'sending' | 'sent' | 'skipped_zero' | 'error';
   transferencias: number;
   abandonos: number;
+  tempo_medio_pausa?: number | null;
   contas_abertas: number | null;
   is_dry_run: boolean;
   error_message: string | null;
@@ -68,6 +69,7 @@ export interface SiscomHourlyItem {
   leadsIndicados?: number;
   contasAbertas: number;
   abandonos?: number;
+  tempoMedioPausa?: number; // segundos
 }
 
 export interface SiscomDailyRecord {
@@ -223,6 +225,7 @@ export async function syncHourlyToSiscomDashboard(params: {
   transferencias: number;
   abandonos: number;
   contasAbertas: number;
+  tempoMedioPausa?: number;
 }): Promise<SiscomHourlyItem[]> {
   const cleanUser = (params.userKey || env.demandsUserKey).trim().toLowerCase();
   const cloudKey = `siscom_dashboard:${cleanUser}`;
@@ -293,6 +296,7 @@ export async function syncHourlyToSiscomDashboard(params: {
     leadsIndicados: params.transferencias,
     contasAbertas: params.contasAbertas,
     abandonos: params.abandonos,
+    ...(params.tempoMedioPausa !== undefined ? { tempoMedioPausa: params.tempoMedioPausa } : {}),
   };
 
   if (existingIdx >= 0) {

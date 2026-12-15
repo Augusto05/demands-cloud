@@ -115,12 +115,15 @@ export class SiscomHxHOrchestrator {
         withRetry(
           'Lemitvox',
           () =>
-            fetchLemitvoxAbandoned({
-              url: config.lemitvox_url || undefined,
-              user: config.lemitvox_user || undefined,
-              pass: config.lemitvox_pass || undefined,
-              campaign: config.lemitvox_campaign || undefined,
-            }),
+            fetchLemitvoxAbandoned(
+              {
+                url: config.lemitvox_url || undefined,
+                user: config.lemitvox_user || undefined,
+                pass: config.lemitvox_pass || undefined,
+                campaign: config.lemitvox_campaign || undefined,
+              },
+              { targetHours: [targetHour] }
+            ),
           3
         ),
       ]);
@@ -131,9 +134,11 @@ export class SiscomHxHOrchestrator {
         transferencias += sinergy.byHour[7];
       }
       const abandonos = lemitvox.byHour[targetHour] ?? 0;
+      const tempoMedioPausa = lemitvox.pauseAvgSecByHour[targetHour] ?? 0;
 
+      const pausaFmt = `${String(Math.floor(tempoMedioPausa / 60)).padStart(2, '0')}m${String(tempoMedioPausa % 60).padStart(2, '0')}s`;
       console.log(
-        `[orchestrator] Coletado ${targetHour}h -> Transferências=${transferencias}, Abandonadas=${abandonos}`
+        `[orchestrator] Coletado ${targetHour}h -> Transferências=${transferencias}, Abandonadas=${abandonos}, Pausa/Op=${pausaFmt}`
       );
 
       // End-of-day cutoff rule: at 18:15 checking 17h, if zero transfers, skip silently
@@ -145,6 +150,7 @@ export class SiscomHxHOrchestrator {
           status: 'skipped_zero',
           transferencias: 0,
           abandonos,
+          tempo_medio_pausa: tempoMedioPausa,
           is_dry_run: Boolean(options.dryRun),
         });
         return;
@@ -157,6 +163,7 @@ export class SiscomHxHOrchestrator {
         status: 'awaiting_accounts',
         transferencias,
         abandonos,
+        tempo_medio_pausa: tempoMedioPausa,
         contas_abertas: null,
         is_dry_run: Boolean(options.dryRun),
         prompted_at: new Date().toISOString(),
@@ -168,7 +175,7 @@ export class SiscomHxHOrchestrator {
       const promptMsg =
         `${dryTag}Quantas contas a siscom abriu na última hora (${targetHour}h)? ` +
         `Me informe para eu enviar o hora a hora.\n` +
-        `_(Coletado: ${transferencias} transf. | ${abandonos} aband.)_`;
+        `_(Coletado: ${transferencias} transf. | ${abandonos} aband. | ${pausaFmt} pausa/op)_`;
 
       await this.wa.sendControlMessage(promptMsg, config.notify_phone);
       console.log(`[orchestrator] Pergunta enviada (${config.notify_phone || 'self-chat'}) para ${targetHour}h.`);
@@ -238,6 +245,7 @@ export class SiscomHxHOrchestrator {
         transferencias: pending.transferencias,
         abandonos: pending.abandonos,
         contasAbertas,
+        tempoMedioPausa: pending.tempo_medio_pausa ?? 0,
       });
 
       // 2. Render crisp mobile PNG card matching Demands (with dimensions + thumbnail)
@@ -315,6 +323,7 @@ export class SiscomHxHOrchestrator {
       transferencias: run.transferencias,
       abandonos: run.abandonos,
       contasAbertas,
+      tempoMedioPausa: run.tempo_medio_pausa ?? 0,
     });
 
     const img = await generateHourlyCardPng(updatedHourlyData);

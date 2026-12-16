@@ -164,13 +164,11 @@ export const SiscomDashboardView: React.FC = () => {
     return label;
   };
 
-  // Helper to format average pause time (seconds -> "16m10s" or "—")
-  const formatPauseDuration = (seconds?: number | null): string => {
+  // Helper to format average pause time as % of the 60-minute hour (seconds -> "26,9%" or "—")
+  const formatPausePercent = (seconds?: number | null): string => {
     if (!seconds || seconds <= 0) return '—';
-    const mins = Math.floor(seconds / 60);
-    const secs = Math.round(seconds % 60);
-    if (mins === 0) return `${secs}s`;
-    return `${mins}m${String(secs).padStart(2, '0')}s`;
+    const pct = Math.min(100, (seconds / 3600) * 100);
+    return `${pct.toFixed(1).replace('.', ',')}%`;
   };
 
   // Default hour label generator (e.g. 8h, 9h, 10h)
@@ -1162,7 +1160,7 @@ export const SiscomDashboardView: React.FC = () => {
       ctx.fillText('% CONVERSÃO', col4Center, headerMid);
       ctx.fillText('ABANDONOS', col5Center, headerMid);
       ctx.fillText('% ABANDONOS', col6Center, headerMid);
-      ctx.fillText('PAUSA', col7Center, headerMid);
+      ctx.fillText('% PAUSA', col7Center, headerMid);
 
       let curRowTop = headerTop + headerH;
       ctx.strokeStyle = '#282828';
@@ -1238,7 +1236,7 @@ export const SiscomDashboardView: React.FC = () => {
 
         // Pausa Pill (Desktop)
         const pausaSec = item.tempoMedioPausa || 0;
-        const pausaText = formatPauseDuration(pausaSec);
+        const pausaText = formatPausePercent(pausaSec);
         ctx.font = '800 12px Inter, system-ui, sans-serif';
         const ptw = ctx.measureText(pausaText).width;
         const ppillW = ptw + 14;
@@ -1298,7 +1296,7 @@ export const SiscomDashboardView: React.FC = () => {
 
       ctx.font = '800 12px Inter, system-ui, sans-serif';
       ctx.fillStyle = hourlyStats.avgPausaSec > 0 ? '#FFFFFF' : '#737373';
-      ctx.fillText(formatPauseDuration(hourlyStats.avgPausaSec), col7Center, totaisMid);
+      ctx.fillText(formatPausePercent(hourlyStats.avgPausaSec), col7Center, totaisMid);
 
       ctx.textBaseline = 'alphabetic';
       ctx.textAlign = 'left';
@@ -1817,7 +1815,7 @@ export const SiscomDashboardView: React.FC = () => {
       ctx.fillText('% CONV.', col4Center, headerMid);
       ctx.fillText('ABAND.', col5Center, headerMid);
       ctx.fillText('% ABAND.', col6Center, headerMid);
-      ctx.fillText('PAUSA', col7Center, headerMid);
+      ctx.fillText('% PAUSA', col7Center, headerMid);
 
       let curRowTop = headerTop + headerH;
       ctx.strokeStyle = '#282828';
@@ -1893,7 +1891,7 @@ export const SiscomDashboardView: React.FC = () => {
 
         // Pausa Pill (Desktop)
         const pausaSec = item.tempoMedioPausa || 0;
-        const pausaText = formatPauseDuration(pausaSec);
+        const pausaText = formatPausePercent(pausaSec);
         ctx.font = '800 12px Inter, system-ui, sans-serif';
         const ptw = ctx.measureText(pausaText).width;
         const ppillW = ptw + 14;
@@ -1953,7 +1951,7 @@ export const SiscomDashboardView: React.FC = () => {
 
       ctx.font = '800 12px Inter, system-ui, sans-serif';
       ctx.fillStyle = hourlyStats.avgPausaSec > 0 ? '#FFFFFF' : '#737373';
-      ctx.fillText(formatPauseDuration(hourlyStats.avgPausaSec), col7Center, totaisMid);
+      ctx.fillText(formatPausePercent(hourlyStats.avgPausaSec), col7Center, totaisMid);
 
       ctx.textBaseline = 'alphabetic';
       ctx.textAlign = 'left';
@@ -3371,7 +3369,7 @@ export const SiscomDashboardView: React.FC = () => {
                           <th className="py-3 px-3.5 text-center w-[14%]">% Conversão</th>
                           <th className="py-3 px-3.5 text-center w-[14%]">Abandonos</th>
                           <th className="py-3 px-3.5 text-center w-[15%]">% Abandonos</th>
-                          <th className="py-3 px-3.5 text-center w-[14%]">Pausa</th>
+                          <th className="py-3 px-3.5 text-center w-[14%]">% Pausa</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#242424]">
@@ -3456,7 +3454,7 @@ export const SiscomDashboardView: React.FC = () => {
                                       : 'text-slate-500'
                                   }`}
                                 >
-                                  {formatPauseDuration(item.tempoMedioPausa)}
+                                  {formatPausePercent(item.tempoMedioPausa)}
                                 </span>
                               </td>
                             </tr>
@@ -3484,7 +3482,7 @@ export const SiscomDashboardView: React.FC = () => {
                             {hourlyStats.avgAbandonos.toFixed(1).replace('.', ',')}%
                           </td>
                           <td className="py-3 px-3.5 text-center text-white font-black align-middle">
-                            {formatPauseDuration(hourlyStats.avgPausaSec)}
+                            {formatPausePercent(hourlyStats.avgPausaSec)}
                           </td>
                         </tr>
                       </tfoot>

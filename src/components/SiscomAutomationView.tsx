@@ -638,7 +638,7 @@ export const SiscomAutomationView: React.FC<SiscomAutomationViewProps> = ({
                   <th className="py-2.5 text-center font-medium">Transf.</th>
                   <th className="py-2.5 text-center font-medium">Contas</th>
                   <th className="py-2.5 text-center font-medium">Aband.</th>
-                  <th className="py-2.5 text-center font-medium">Pausa</th>
+                  <th className="py-2.5 text-center font-medium">% Pausa</th>
                   <th className="py-2.5 text-right font-medium">Horário</th>
                 </tr>
               </thead>
@@ -708,7 +708,7 @@ export const SiscomAutomationView: React.FC<SiscomAutomationViewProps> = ({
                       <td className="py-3 text-center text-rose-400 font-medium">{run.abandonos}</td>
                       <td className="py-3 text-center text-amber-400 font-medium">
                         {run.tempo_medio_pausa && run.tempo_medio_pausa > 0
-                          ? `${Math.floor(run.tempo_medio_pausa / 60)}m${String(Math.round(run.tempo_medio_pausa % 60)).padStart(2, '0')}s`
+                          ? `${Math.min(100, (run.tempo_medio_pausa / 3600) * 100).toFixed(1).replace('.', ',')}%`
                           : '—'}
                       </td>
                       <td className="py-3 text-right text-neutral-400 max-w-[220px] truncate">

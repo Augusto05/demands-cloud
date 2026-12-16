@@ -136,9 +136,9 @@ export class SiscomHxHOrchestrator {
       const abandonos = lemitvox.byHour[targetHour] ?? 0;
       const tempoMedioPausa = lemitvox.pauseAvgSecByHour[targetHour] ?? 0;
 
-      const pausaFmt = `${String(Math.floor(tempoMedioPausa / 60)).padStart(2, '0')}m${String(tempoMedioPausa % 60).padStart(2, '0')}s`;
+      const pausaPct = tempoMedioPausa > 0 ? `${Math.min(100, (tempoMedioPausa / 3600) * 100).toFixed(1).replace('.', ',')}%` : '—';
       console.log(
-        `[orchestrator] Coletado ${targetHour}h -> Transferências=${transferencias}, Abandonadas=${abandonos}, Pausa/Op=${pausaFmt}`
+        `[orchestrator] Coletado ${targetHour}h -> Transferências=${transferencias}, Abandonadas=${abandonos}, % Pausa=${pausaPct}`
       );
 
       // End-of-day cutoff rule: at 18:15 checking 17h, if zero transfers, skip silently
@@ -175,7 +175,7 @@ export class SiscomHxHOrchestrator {
       const promptMsg =
         `${dryTag}Quantas contas a siscom abriu na última hora (${targetHour}h)? ` +
         `Me informe para eu enviar o hora a hora.\n` +
-        `_(Coletado: ${transferencias} transf. | ${abandonos} aband. | ${pausaFmt} pausa/op)_`;
+        `_(Coletado: ${transferencias} transf. | ${abandonos} aband. | ${pausaPct} pausa)_`;
 
       await this.wa.sendControlMessage(promptMsg, config.notify_phone);
       console.log(`[orchestrator] Pergunta enviada (${config.notify_phone || 'self-chat'}) para ${targetHour}h.`);

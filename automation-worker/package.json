@@ -15,7 +15,7 @@
     "@hapi/boom": "^10.0.1",
     "@resvg/resvg-wasm": "^2.6.2",
     "@supabase/supabase-js": "^2.111.0",
-    "@whiskeysockets/baileys": "^6.7.16",
+    "@whiskeysockets/baileys": "^7.3.0",
     "dotenv": "^16.4.7",
     "jpeg-js": "^0.4.4",
     "node-cron": "^3.0.3",

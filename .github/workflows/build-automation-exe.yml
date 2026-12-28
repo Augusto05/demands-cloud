@@ -40,7 +40,8 @@ jobs:
           path: automation-worker/Demands-Siscom-HxH-Windows.exe
 
   build-mac:
-    runs-on: macos-latest
+    runs-on: macos-15
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
